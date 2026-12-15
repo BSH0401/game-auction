@@ -63,8 +63,10 @@ let code = null;
 let room = null;
 
 function mutate(fn, { silent = false } = {}) {
-  return mutateRoom(code, fn).catch((e) => {
+  // 성공하면 true, 실패하면(에러 메시지 표시 후) false
+  return mutateRoom(code, fn).then(() => true).catch((e) => {
     if (!silent) toast(typeof e === 'string' ? e : (e?.message || '오류가 발생했습니다.'), true);
+    return false;
   });
 }
 
@@ -127,6 +129,9 @@ const actions = {
     hostOnly(r);
     const c = r.captains?.[id]; need(c, '없는 팀장입니다.');
     const spent = rosterOf(r, id).reduce((s, p) => s + p.price, 0);
+    need(Number.isInteger(pts) && pts >= 0, '포인트는 0 이상의 정수로 입력하세요.');
+    need(pts >= spent, `이미 ${fmt(spent)}를 썼기 때문에 그보다 적게 설정할 수 없습니다.`);
+    need(r.auction?.bidderId !== id || pts - spent >= r.auction.bid, '현재 입찰 금액보다 적게 설정할 수 없습니다.');
     c.basePoints = pts; c.points = pts - spent;
     addLog(r, `✏ ${c.name} 팀장 포인트 ${fmt(pts)}로 변경`);
   }),
@@ -341,14 +346,19 @@ function enterRoom() {
     if (b) actions.bid(Number(b.dataset.amount));
   };
 
+  $('#teams').onkeydown = (e) => {
+    const inp = e.target.closest('[data-points-input]');
+    if (inp && e.key === 'Enter') document.querySelector(`[data-team-act="savePoints"][data-id="${inp.dataset.pointsInput}"]`).click();
+  };
   $('#teams').onclick = (e) => {
     const b = e.target.closest('[data-team-act]');
     if (!b) return;
     const id = b.dataset.id;
     const act = b.dataset.teamAct;
-    if (act === 'points') {
-      const v = prompt('이 팀장의 총 포인트(사용 전 기준)를 입력하세요.', room.captains[id].basePoints);
-      if (v !== null && v !== '' && Number.isFinite(Number(v))) actions.editPoints(id, Number(v));
+    if (act === 'savePoints') {
+      const v = document.querySelector(`[data-points-input="${id}"]`).value;
+      if (v === '') return toast('포인트를 입력하세요.', true);
+      actions.editPoints(id, Number(v)).then((ok) => ok && toast(`${room.captains[id]?.name} 팀장 포인트를 저장했습니다.`));
     } else if (act === 'removeCaptain') {
       if (confirm('이 팀장을 삭제할까요?')) actions.removeCaptain(id);
     } else actions[act](id);
@@ -411,7 +421,7 @@ function setupForms() {
     if (Object.values(s).some((v) => !Number.isFinite(v) || v < 0) || s.teamSize < 2 || s.minIncrement < 1) {
       return toast('규칙 값을 확인하세요.', true);
     }
-    actions.saveSettings(s).then(() => toast('규칙을 저장했습니다.'));
+    actions.saveSettings(s).then((ok) => ok && toast('규칙을 저장했습니다.'));
   };
   $('#form-captain').onsubmit = (e) => {
     e.preventDefault();
@@ -537,7 +547,12 @@ function render() {
     document.querySelectorAll('[data-host]').forEach((b) => { b.hidden = !show[b.dataset.host]; });
   }
 
-  // 팀 현황
+  // 팀 현황 (진행자가 포인트를 입력하는 중이면 입력값과 커서를 유지)
+  const focused = document.activeElement?.dataset?.pointsInput;
+  const typed = {};
+  document.querySelectorAll('[data-points-input]').forEach((el) => {
+    if (el.value !== el.defaultValue) typed[el.dataset.pointsInput] = el.value;
+  });
   $('#teams').innerHTML = caps.length ? caps.map((c) => {
     const roster = rosterOf(r, c.id);
     const empty = Math.max(0, slotsOf(r) - roster.length);
@@ -545,15 +560,18 @@ function render() {
     if (!c.clientId && !mine) btns.push(`<button class="btn small" data-team-act="claimCaptain" data-id="${c.id}">이 팀장으로 참가</button>`);
     if (c.clientId === me.id) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">나가기</button>`);
     else if (host && c.clientId) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">해제</button>`);
-    if (host) btns.push(`<button class="btn small ghost" data-team-act="points" data-id="${c.id}">포인트</button>`);
     if (host && r.phase === 'setup') btns.push(`<button class="btn small ghost danger" data-team-act="removeCaptain" data-id="${c.id}">삭제</button>`);
     return `
       <div class="team ${c.clientId === me.id ? 'mine' : ''} ${a?.bidderId === c.id ? 'leading' : ''}">
         <div class="team-head">
           <div><div class="team-name">👑 ${esc(c.name)}</div>
-            <div class="team-sub">${c.clientId ? `접속: ${esc(c.clientName)}` : '아직 아무도 참가하지 않음'}</div></div>
+            <div class="team-sub">${c.clientId ? `접속: ${esc(c.clientName)}` : '아직 아무도 참가하지 않음'} · 시작 ${fmt(c.basePoints)}</div></div>
           <div class="team-points">${fmt(c.points)}</div>
         </div>
+        ${host ? `<div class="points-edit">
+          <input type="number" min="0" step="10" value="${c.basePoints}" data-points-input="${c.id}" aria-label="${esc(c.name)} 시작 포인트">
+          <button class="btn small" data-team-act="savePoints" data-id="${c.id}">포인트 저장</button>
+        </div>` : ''}
         <div class="roster">
           ${roster.map((p) => `<span class="slot" title="${esc(p.nick)}">${esc(p.name)}<span class="price">${fmt(p.price)}</span></span>`).join('')}
           ${'<span class="slot empty">빈 자리</span>'.repeat(empty)}
@@ -561,6 +579,12 @@ function render() {
         ${btns.length ? `<div class="btn-row">${btns.join('')}</div>` : ''}
       </div>`;
   }).join('') : '<div class="muted">아직 팀장이 없습니다.</div>';
+
+  Object.entries(typed).forEach(([id, v]) => {
+    const el = document.querySelector(`[data-points-input="${id}"]`);
+    if (el) el.value = v;
+  });
+  if (focused) document.querySelector(`[data-points-input="${focused}"]`)?.focus();
 
   // 선수 목록
   const canStartOne = host && r.phase === 'auction' && !a;
