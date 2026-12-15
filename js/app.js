@@ -53,6 +53,22 @@ const isDirector = (r) => r.settings.mode === 'director';
 const slotsOf = (r) => (isDirector(r) ? r.settings.teamSize : r.settings.teamSize - 1);
 const R = (r) => (isDirector(r) ? '감독' : '팀장'); // 화면에 쓸 호칭
 const myCaptainOf = (r) => captainsOf(r).find((c) => c.clientId === me.id);
+const myPlayerOf = (r) => playersOf(r).find((p) => p.clientId === me.id);
+const editable = (p) => p.status === 'waiting' || p.status === 'unsold';
+
+// 선수가 직접 쓴 프로필을 게임 설정에 맞게 정리
+function cleanProfile(r, prof) {
+  const g = GAMES[r.game];
+  const name = String(prof.name || '').trim().slice(0, 20);
+  need(name, '이름을 입력하세요.');
+  return {
+    name,
+    nick: String(prof.nick || '').trim().slice(0, 32),
+    tier: g?.tiers.includes(prof.tier) ? prof.tier : '',
+    positions: (prof.positions || []).filter((x) => g?.positions.includes(x)),
+    memo: String(prof.memo || '').trim().slice(0, 40),
+  };
+}
 const isHost = (r) => r?.hostId === me.id;
 const minBidOf = (r) => (r.auction?.bidderId ? r.auction.bid + r.settings.minIncrement : r.settings.minIncrement);
 
@@ -121,6 +137,7 @@ const actions = {
     const c = r.captains?.[id];
     need(c, `없는 ${R(r)}입니다.`);
     need(!c.clientId || c.clientId === me.id, `이미 다른 사람이 맡은 ${R(r)}입니다.`);
+    need(!myPlayerOf(r), `선수로 등록한 사람은 ${R(r)}이 될 수 없습니다. 먼저 선수 등록을 취소하세요.`);
     captainsOf(r).forEach((o) => { if (o.clientId === me.id) { o.clientId = null; o.clientName = null; } });
     c.clientId = me.id; c.clientName = me.name;
     addLog(r, `🙋 ${me.name} 님이 ${c.name} ${R(r)}(으)로 참가`);
@@ -170,6 +187,41 @@ const actions = {
     need(p && (p.status === 'waiting' || p.status === 'unsold'), '대기/유찰 선수만 삭제할 수 있습니다.');
     delete r.players[id];
     if (r.queue) r.queue = queueOf(r);
+  }),
+  registerSelf: (prof) => mutate((r) => {
+    need(r.phase !== 'done', '경매가 이미 끝났습니다.');
+    need(!myCaptainOf(r), `${R(r)}은 선수로 등록할 수 없습니다.`);
+    need(!myPlayerOf(r), '이미 내 프로필이 있습니다.');
+    const data = cleanProfile(r, prof);
+    const id = uid();
+    r.players = r.players || {};
+    r.players[id] = { id, ...data, clientId: me.id, self: true, status: 'waiting', order: now() };
+    if (r.queue) r.queue = [...queueOf(r), id];
+    addLog(r, `🙋 ${data.name} 님이 선수로 등록`);
+  }),
+  updateSelf: (prof) => mutate((r) => {
+    const p = myPlayerOf(r);
+    need(p, '등록된 내 프로필이 없습니다.');
+    need(editable(p), '경매에 나간 뒤에는 수정할 수 없습니다.');
+    Object.assign(p, cleanProfile(r, prof));
+  }),
+  withdrawSelf: () => mutate((r) => {
+    const p = myPlayerOf(r);
+    need(p, '등록된 내 프로필이 없습니다.');
+    need(editable(p), '경매에 나간 뒤에는 취소할 수 없습니다.');
+    if (p.self) { // 직접 등록한 프로필은 삭제, 진행자가 등록한 걸 가져온 경우엔 연결만 해제
+      delete r.players[p.id];
+      if (r.queue) r.queue = queueOf(r);
+    } else p.clientId = null;
+    addLog(r, `👋 ${p.name} 님이 선수 등록을 취소`);
+  }),
+  claimPlayer: (id) => mutate((r) => {
+    const p = r.players?.[id];
+    need(p && !p.clientId && editable(p), '가져올 수 없는 선수입니다.');
+    need(!myCaptainOf(r), `${R(r)}은 선수 프로필을 가져올 수 없습니다.`);
+    need(!myPlayerOf(r), '이미 내 프로필이 있습니다.');
+    p.clientId = me.id;
+    addLog(r, `🙋 ${me.name} 님이 '${p.name}' 선수 프로필을 가져감`);
   }),
   saveSettings: (s) => mutate((r) => {
     hostOnly(r);
@@ -406,6 +458,7 @@ function enterRoom() {
     const act = b.dataset.poolAct;
     if (act === 'removePlayer' && !confirm('이 선수를 삭제할까요?')) return;
     if (act === 'revertSale' && !confirm('낙찰을 취소하고 포인트를 돌려줄까요?')) return;
+    if (act === 'claimPlayer' && !confirm('이 선수가 나인가요? 내 프로필로 가져오면 직접 수정할 수 있습니다.')) return;
     actions[act](b.dataset.id);
   };
 
@@ -439,13 +492,17 @@ function onFirstLoad() {
   document.title = `${game.short} 내전 경매 · ${code}`;
   $('#meta-game').textContent = game.name;
   const hasTier = game.tiers.length > 0;
-  $('#tier-field').hidden = !hasTier;
-  $('#sel-tier').innerHTML = `<option value="">(티어 선택 안 함)</option>${game.tiers.map((t) => `<option>${esc(t)}</option>`).join('')}`;
+  document.querySelectorAll('.tier-field').forEach((el) => { el.hidden = !hasTier; });
+  document.querySelectorAll('.sel-tier').forEach((el) => {
+    el.innerHTML = `<option value="">(티어 선택 안 함)</option>${game.tiers.map((t) => `<option>${esc(t)}</option>`).join('')}`;
+  });
   $('#bulk-text').placeholder = hasTier
     ? `한 줄에 한 명: 이름, 인게임닉, 티어, 포지션/포지션, 메모\n예) 홍길동, Faker#KR1, ${game.tiers[3] || game.tiers[0]}, ${game.positions.slice(0, 2).join('/')}, 장인`
     : `한 줄에 한 명: 이름, 인게임닉, 포지션/포지션, 메모\n예) 홍길동, Hong#1234, ${game.positions[0]}, 장인`;
-  $('#pos-checks').innerHTML = game.positions.map((p) => `
-    <label><input type="checkbox" name="pos" value="${esc(p)}">${esc(p)}</label>`).join('');
+  document.querySelectorAll('.pos-checks').forEach((el) => {
+    el.innerHTML = game.positions.map((p) => `
+      <label><input type="checkbox" name="pos" value="${esc(p)}">${esc(p)}</label>`).join('');
+  });
 }
 
 function setupForms() {
@@ -468,7 +525,17 @@ function setupForms() {
     if (!name) return;
     actions.addCaptain(name, pts);
     e.target.reset();
-    e.target.name.focus();
+    e.target.elements.name.focus();
+  };
+  $('#form-profile').onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const prof = { name: f.get('name'), nick: f.get('nick'), tier: f.get('tier'), positions: f.getAll('pos'), memo: f.get('memo') };
+    if (myPlayerOf(room)) actions.updateSelf(prof).then((ok) => ok && toast('프로필을 저장했습니다.'));
+    else actions.registerSelf(prof).then((ok) => ok && toast('선수로 등록했습니다!'));
+  };
+  $('#btn-profile-withdraw').onclick = () => {
+    if (confirm('선수 등록을 취소할까요?')) actions.withdrawSelf();
   };
   $('#form-player').onsubmit = (e) => {
     e.preventDefault();
@@ -483,7 +550,7 @@ function setupForms() {
       memo: f.get('memo').trim(),
     }]);
     e.target.reset();
-    e.target.name.focus();
+    e.target.elements.name.focus();
   };
   $('#form-bulk').onsubmit = (e) => {
     e.preventDefault();
@@ -563,6 +630,8 @@ function render() {
     }
   }
 
+  renderProfile(r);
+
   // 경매 순서 카드
   const queue = queueOf(r).map((id) => r.players[id]);
   $('#order-panel').hidden = !queue.length;
@@ -632,7 +701,7 @@ function render() {
     const roster = rosterOf(r, c.id);
     const empty = Math.max(0, slotsOf(r) - roster.length);
     const btns = [];
-    if (!c.clientId && !mine) btns.push(`<button class="btn small" data-team-act="claimCaptain" data-id="${c.id}">이 ${R(r)}(으)로 참가</button>`);
+    if (!c.clientId && !mine && !myPlayerOf(r)) btns.push(`<button class="btn small" data-team-act="claimCaptain" data-id="${c.id}">이 ${R(r)}(으)로 참가</button>`);
     if (c.clientId === me.id) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">나가기</button>`);
     else if (host && c.clientId) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">해제</button>`);
     if (host && r.phase === 'setup') btns.push(`<button class="btn small ghost danger" data-team-act="removeCaptain" data-id="${c.id}">삭제</button>`);
@@ -665,7 +734,7 @@ function render() {
   const canStartOne = host && r.phase === 'auction' && !a;
   const item = (p, extra = '') => `
     <li class="${p.status === 'current' ? 'current' : ''}">
-      <div class="p-info"><span>${esc(p.name)}${p.nick ? ` <span class="p-nick">${esc(p.nick)}</span>` : ''}</span><span class="p-sub">${playerSub(p)}${extra}</span></div>
+      <div class="p-info"><span>${p.clientId ? '<span title="본인이 접속해 있음">🙋</span> ' : ''}${esc(p.name)}${p.nick ? ` <span class="p-nick">${esc(p.nick)}</span>` : ''}</span><span class="p-sub">${playerSub(p)}${extra}</span></div>
       <div class="p-actions">${poolButtons(p, host, canStartOne, r)}</div>
     </li>`;
   const by = (st) => players.filter((p) => (Array.isArray(st) ? st.includes(p.status) : p.status === st));
@@ -712,9 +781,43 @@ function render() {
   tick();
 }
 
+// 내 선수 프로필 칸
+let lastProfileKey = null;
+function renderProfile(r) {
+  const p = myPlayerOf(r);
+  const panel = $('#profile-panel');
+  panel.hidden = !!myCaptainOf(r) || (!p && r.phase === 'done');
+  if (panel.hidden) return;
+  const form = $('#form-profile');
+  const canEdit = !p || editable(p);
+  form.querySelectorAll('input, select, button').forEach((el) => { el.disabled = !canEdit; });
+  $('#btn-profile-save').textContent = p ? '프로필 저장' : '선수로 등록';
+  $('#btn-profile-withdraw').hidden = !p || !canEdit;
+  const team = p?.captainId && r.captains?.[p.captainId];
+  $('#profile-note').innerHTML = !p
+    ? '선수로 참가한다면 직접 프로필을 등록하세요. 진행자가 이미 등록해 뒀다면 선수 목록에서 <b>“이게 나예요”</b>를 누르세요.'
+    : p.status === 'sold' ? `🎉 <b>${esc(team?.name || '?')}</b> 팀에 ${fmt(p.price)}로 낙찰되었습니다!`
+      : p.status === 'current' ? '🔴 지금 경매 중입니다!'
+        : '등록 완료! 경매에 나가기 전까지 언제든 수정할 수 있습니다.';
+
+  // 저장된 값이 바뀌었을 때만 입력칸을 채움 (입력 중인 내용은 유지)
+  const key = p ? JSON.stringify([p.id, p.name, p.nick, p.tier, p.positions, p.memo]) : 'none';
+  if (key === lastProfileKey) return;
+  lastProfileKey = key;
+  form.elements.name.value = p?.name ?? me.name;
+  form.elements.nick.value = p?.nick ?? '';
+  form.elements.tier.value = p?.tier ?? '';
+  form.elements.memo.value = p?.memo ?? '';
+  form.querySelectorAll('[name=pos]').forEach((el) => { el.checked = !!p?.positions?.includes(el.value); });
+}
+
 function poolButtons(p, host, canStartOne, r) {
-  if (!host) return '';
   const b = [];
+  // 진행자가 미리 등록해 둔 선수를 본인이 가져가기
+  if (!p.clientId && editable(p) && r.phase !== 'done' && !myPlayerOf(r) && !myCaptainOf(r)) {
+    b.push(`<button class="btn small ghost" data-pool-act="claimPlayer" data-id="${p.id}">이게 나예요</button>`);
+  }
+  if (!host) return b.join('');
   if (canStartOne && (p.status === 'waiting' || p.status === 'unsold')) {
     b.push(`<button class="btn small" data-pool-act="next" data-id="${p.id}">경매</button>`);
   }

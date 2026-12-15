@@ -108,6 +108,23 @@
       </section>
     </div>
 
+    <!-- 내 선수 프로필 (접속한 선수가 직접 작성) -->
+    <section id="profile-panel" class="panel" hidden>
+      <h3>🙋 내 선수 프로필</h3>
+      <p id="profile-note" class="muted small"></p>
+      <form id="form-profile" class="profile-form">
+        <label>이름<input name="name" maxlength="20" required></label>
+        <label>인게임 닉네임<input name="nick" maxlength="32" placeholder="예: Hide on bush#KR1"></label>
+        <label class="tier-field">티어<select name="tier" class="sel-tier"></select></label>
+        <label class="wide">포지션<div class="pos-checks"></div></label>
+        <label class="wide">메모 (주력 캐릭터, 한마디 등)<input name="memo" maxlength="40"></label>
+        <div class="btn-row wide">
+          <button class="btn primary" id="btn-profile-save">선수로 등록</button>
+          <button type="button" class="btn ghost danger" id="btn-profile-withdraw" hidden>등록 취소</button>
+        </div>
+      </form>
+    </section>
+
     <!-- 경매 순서 -->
     <section id="order-panel" class="panel" hidden>
       <h3>경매 순서</h3>
@@ -153,14 +170,15 @@
           <p class="muted small"><span class="role">팀장</span>은 링크로 들어와서 팀 현황의 <b>“이 <span class="role">팀장</span>으로 참가”</b>를 누르면 입찰할 수 있습니다.</p>
         </div>
         <div>
-          <h4>선수 추가</h4>
+          <h4>선수 대신 등록</h4>
+          <p class="muted small" style="margin:-6px 0 8px">접속한 선수는 직접 프로필을 씁니다. 여기서는 <b>안 들어온 선수</b>만 등록하세요.</p>
           <form id="form-player" class="form-grid">
             <label>이름<input name="name" maxlength="20" required></label>
             <label>인게임 닉네임<input name="nick" maxlength="32" placeholder="예: Hide on bush#KR1"></label>
-            <label id="tier-field">티어<select name="tier" id="sel-tier"></select></label>
-            <div class="pos-checks" id="pos-checks"></div>
+            <label class="tier-field">티어<select name="tier" class="sel-tier"></select></label>
+            <div class="pos-checks"></div>
             <label>메모<input name="memo" maxlength="40"></label>
-            <button class="btn">선수 추가</button>
+            <button class="btn">선수 등록</button>
           </form>
         </div>
         <div>

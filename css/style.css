@@ -173,3 +173,10 @@ label { display: block; font-size: 13px; color: var(--muted); }
 .shuffle-status { margin-top: 18px; font-size: 20px; font-weight: 800; color: var(--accent); opacity: 0; transition: opacity .3s; }
 .shuffle-overlay.done .shuffle-status { opacity: 1; }
 .shuffle-hint { margin-top: 8px; font-size: 12px; color: var(--muted); }
+
+/* 내 선수 프로필 */
+.profile-form { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 14px; }
+.profile-form .wide { grid-column: 1 / -1; }
+.profile-form .pos-checks { margin-top: 6px; }
+#profile-panel { border-left: 4px solid var(--accent); }
+@media (max-width: 700px) { .profile-form { grid-template-columns: 1fr; } }
