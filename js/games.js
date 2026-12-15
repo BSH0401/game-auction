@@ -45,4 +45,5 @@ export const DEFAULT_SETTINGS = {
   extendTime: 10,    // 입찰 시 남은 시간이 이보다 적으면 이 시간으로 연장(초)
   minIncrement: 10,  // 최소 입찰 단위
   uniqueGrade: true, // 한 팀이 같은 경매 티어(1~5) 선수를 두 번 뽑지 못하게
+  reserveMin: true,  // 남은 빈자리마다 최소 입찰 단위만큼은 포인트를 남겨 두게
 };

@@ -17,6 +17,7 @@
       <span id="meta-me" class="chip"></span>
       <span id="meta-online" class="chip subtle"></span>
       <button id="btn-open-join" class="btn small primary" hidden>참가하기</button>
+      <button id="btn-host-login" class="btn small ghost" hidden title="진행자 비밀번호로 진행자 권한 가져오기">🛠 진행자 로그인</button>
     </div>
   </header>
 
@@ -43,6 +44,9 @@
             <option value="captain">👑 팀장 경매 — 팀장도 선수로 뛰고, 나머지 자리를 경매로 채움</option>
             <option value="director">🎩 감독 경매 — 감독은 뛰지 않고, 팀원 전원을 경매로 채움</option>
           </select>
+        </label>
+        <label class="field">진행자 비밀번호 <small class="hint">(선택 · 다른 기기에서 진행자로 다시 들어올 때 사용)</small>
+          <input id="create-pw" type="password" maxlength="32" placeholder="비워 두면 이 브라우저에서만 진행 가능" autocomplete="new-password">
         </label>
         <button id="btn-create" class="btn primary big" disabled>게임을 먼저 선택하세요</button>
       </section>
@@ -118,6 +122,7 @@
           <div class="btn-row secondary">
             <button data-host="shuffle" class="btn small">🔀 남은 순서 다시 섞기</button>
             <button data-host="requeue" class="btn small">♻ 유찰 선수 재경매</button>
+            <button data-host="autoAssign" class="btn small">🧩 남은 선수 자동 배정</button>
             <button data-host="finish" class="btn small">🏁 경매 종료</button>
             <button data-host="reset" class="btn small danger">⟲ 처음부터 다시</button>
           </div>
@@ -179,7 +184,9 @@
             <label class="field">선수당 시간(초)<input name="bidTime" type="number" min="5" max="120"></label>
             <label class="field">입찰 시 연장(초)<input name="extendTime" type="number" min="0" max="60"></label>
             <label class="field">최소 입찰 단위<input name="minIncrement" type="number" min="1"></label>
-            <label class="check wide"><input type="checkbox" name="uniqueGrade"> 같은 경매 티어(1~5티어) 선수는 팀당 한 명만 뽑을 수 있음</label>
+            <label class="check wide"><input type="checkbox" name="uniqueGrade"> 같은 경매 티어(1~5티어) 선수는 팀당 한 명만 뽑을 수 있음 <small class="hint">(팀장 경매면 팀장 본인 티어도 포함)</small></label>
+            <label class="check wide"><input type="checkbox" name="reserveMin"> 남은 빈자리마다 최소 입찰 단위만큼 포인트를 남겨 두게 함 (올인으로 팀이 못 채워지는 것 방지)</label>
+            <label class="field wide">진행자 비밀번호 바꾸기<input name="hostPw" type="password" maxlength="32" placeholder="바꿀 때만 입력 (다른 기기에서 진행자로 들어올 때 사용)" autocomplete="new-password"></label>
             <div class="field end"><button class="btn">규칙 저장</button></div>
           </form>
         </div>
@@ -188,6 +195,7 @@
           <form id="form-captain" class="form-grid">
             <label class="field"><span class="role">팀장</span> 이름<input name="name" maxlength="16" required></label>
             <label class="field">포인트 (비우면 시작 포인트)<input name="points" type="number" min="0" step="10"></label>
+            <label class="field captain-only">팀장 본인 경매 티어<select name="grade"><option value="">없음</option><option value="1">1티어</option><option value="2">2티어</option><option value="3">3티어</option><option value="4">4티어</option><option value="5">5티어</option></select></label>
             <button class="btn"><span class="role">팀장</span> 추가</button>
           </form>
           <p class="hint">들어오는 사람이 입장할 때 역할을 <b><span class="role">팀장</span></b>으로 고르면 직접 자리를 만들거나 여기서 만든 자리를 맡을 수 있습니다.</p>

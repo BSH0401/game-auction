@@ -59,7 +59,19 @@ const GRADES = [1, 2, 3, 4, 5];
 const toGrade = (v) => (GRADES.includes(Number(v)) ? Number(v) : null);
 const uniqueGradeOn = (r) => r.settings.uniqueGrade !== false;
 // 이 팀이 이미 같은 경매 티어 선수를 가지고 있으면 그 티어 번호를 돌려줌
-const gradeBlocked = (r, cid, p) => (uniqueGradeOn(r) && p?.grade && rosterOf(r, cid).some((x) => x.grade === p.grade) ? p.grade : 0);
+// 팀이 이미 가진 경매 티어들 (팀장 경매면 팀장 본인 티어 포함)
+const teamGrades = (r, cid) => [
+  ...(isDirector(r) ? [] : [r.captains?.[cid]?.grade]),
+  ...rosterOf(r, cid).map((x) => x.grade),
+].filter(Boolean);
+// 이 팀이 이미 같은 경매 티어를 가지고 있으면 그 티어 번호를 돌려줌
+const gradeBlocked = (r, cid, p) => (uniqueGradeOn(r) && p?.grade && teamGrades(r, cid).includes(p.grade) ? p.grade : 0);
+// 이 선수에 입찰할 수 있는 최대 금액 (남은 빈자리마다 최소 입찰 단위를 남겨 둠)
+const maxBidOf = (r, c) => {
+  if (r.settings.reserveMin === false) return c.points;
+  const emptyAfter = Math.max(0, slotsOf(r) - rosterOf(r, c.id).length - 1);
+  return c.points - emptyAfter * r.settings.minIncrement;
+};
 
 // 선수가 직접 쓴 프로필을 게임 설정에 맞게 정리
 function cleanProfile(r, prof) {
@@ -133,8 +145,18 @@ function settle(r, force) {
     addLog(r, `⏭ ${p.name} 유찰`);
   }
   r.auction = null;
+  finishIfFull(r);
+}
+
+function finishIfFull(r) {
   const allFull = captainsOf(r).every((cap) => rosterOf(r, cap.id).length >= slotsOf(r));
   if (allFull) { r.phase = 'done'; addLog(r, '🏁 모든 팀이 꽉 찼습니다. 경매 종료!'); }
+}
+
+// 진행자 비밀번호는 방 코드와 섞어 해시로만 저장
+async function hashPw(roomCode, pw) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`naejeon:${roomCode}:${pw}`));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 const actions = {
@@ -152,12 +174,12 @@ const actions = {
     need(c && (c.clientId === me.id || isHost(r)), '해제할 수 없습니다.');
     c.clientId = null; c.clientName = null;
   }),
-  addCaptain: (name, points) => mutate((r) => {
+  addCaptain: (name, points, grade) => mutate((r) => {
     hostOnly(r);
     const id = uid();
     const pts = Number.isFinite(points) ? points : r.settings.startPoints;
     r.captains = r.captains || {};
-    r.captains[id] = { id, name, points: pts, basePoints: pts, order: now() };
+    r.captains[id] = { id, name, points: pts, basePoints: pts, order: now(), grade: toGrade(grade) };
     addLog(r, `${isDirector(r) ? '🎩' : '👑'} ${R(r)} 추가: ${name}`);
   }),
   removeCaptain: (id) => mutate((r) => {
@@ -238,6 +260,50 @@ const actions = {
     if (p.status !== 'sold') p.grade = toGrade(grade);
     addLog(r, `✏ 진행자가 ${p.name} 선수 프로필을 수정`);
   }),
+  // 진행자: 팀장 본인 경매 티어 지정
+  setCaptainGrade: (id, grade) => mutate((r) => {
+    hostOnly(r);
+    const c = r.captains?.[id];
+    need(c, `없는 ${R(r)}입니다.`);
+    const g = toGrade(grade);
+    need(!g || !uniqueGradeOn(r) || !rosterOf(r, id).some((p) => p.grade === g), `이 팀은 이미 ${g}티어 선수를 낙찰받았습니다.`);
+    c.grade = g;
+  }),
+  // 남은 선수(대기·유찰)를 빈자리에 0P로 자동 배정. 인원이 적은 팀부터, 티어 중복은 피해서.
+  autoAssign: () => mutate((r) => {
+    hostOnly(r);
+    need(r.phase === 'auction' && !r.auction, '선수 경매가 진행 중일 때는 할 수 없습니다.');
+    const left = playersOf(r).filter(editable).sort((x, y) => (x.grade || 9) - (y.grade || 9));
+    need(left.length, '남은 선수가 없습니다.');
+    let n = 0;
+    const missed = [];
+    left.forEach((p) => {
+      const cands = captainsOf(r).filter((c) => rosterOf(r, c.id).length < slotsOf(r) && !gradeBlocked(r, c.id, p));
+      if (!cands.length) { missed.push(p.name); return; }
+      const fewest = Math.min(...cands.map((c) => rosterOf(r, c.id).length));
+      const pick = cands.filter((c) => rosterOf(r, c.id).length === fewest);
+      const c = pick[Math.floor(Math.random() * pick.length)];
+      p.status = 'sold'; p.price = 0; p.captainId = c.id;
+      n += 1;
+    });
+    need(n, '배정할 수 있는 빈자리가 없습니다. (자리가 꽉 찼거나 티어가 겹침)');
+    addLog(r, `🧩 남은 선수 ${n}명을 0P로 자동 배정${missed.length ? ` · 배정 못 함: ${missed.join(', ')}` : ''}`);
+    finishIfFull(r);
+  }),
+  // 진행자 비밀번호
+  setHostPassword: async (pw) => {
+    const h = await hashPw(code, pw);
+    return mutate((r) => { hostOnly(r); r.hostHash = h; addLog(r, '🔑 진행자 비밀번호 변경'); });
+  },
+  claimHost: async (pw) => {
+    const h = await hashPw(code, pw);
+    return mutate((r) => {
+      need(r.hostHash, '이 방은 진행자 비밀번호가 설정되어 있지 않습니다.');
+      need(r.hostHash === h, '비밀번호가 틀렸습니다.');
+      r.hostId = me.id;
+      addLog(r, `🛠 ${me.name || '누군가'} 님이 진행자 권한을 가져감`);
+    });
+  },
   // 진행자: 선수 경매 티어(1~5) 지정
   setGrade: (id, grade) => mutate((r) => {
     hostOnly(r);
@@ -312,6 +378,7 @@ const actions = {
     need(rosterOf(r, c.id).length < slotsOf(r), '팀이 이미 꽉 찼습니다.');
     need(Number.isInteger(amount) && amount >= minBidOf(r), `최소 ${fmt(minBidOf(r))} 이상 입찰해야 합니다.`);
     need(amount <= c.points, `포인트가 부족합니다. (보유 ${fmt(c.points)})`);
+    need(amount <= maxBidOf(r, c), `남은 빈자리를 채울 포인트를 남겨야 해서 최대 ${fmt(maxBidOf(r, c))}까지만 입찰할 수 있습니다.`);
     const g = gradeBlocked(r, c.id, r.players?.[a.playerId]);
     need(!g, `이미 ${g}티어 선수가 있어서 이 선수에게는 입찰할 수 없습니다.`);
     a.bid = amount; a.bidderId = c.id;
@@ -397,7 +464,7 @@ function renderHome() {
     me.name = name;
     $('#btn-create').disabled = true;
     try {
-      const newCode = await makeRoom(selectedGame, name, $('#create-mode').value);
+      const newCode = await makeRoom(selectedGame, name, $('#create-mode').value, $('#create-pw').value);
       location.search = `?room=${newCode}`;
     } catch (e) {
       console.error(e);
@@ -414,7 +481,7 @@ function renderHome() {
   };
 }
 
-async function makeRoom(gameId, hostName, mode = 'captain') {
+async function makeRoom(gameId, hostName, mode = 'captain', pw = '') {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let newCode;
   do {
@@ -425,6 +492,7 @@ async function makeRoom(gameId, hostName, mode = 'captain') {
     game: gameId,
     hostId: me.id,
     hostName,
+    hostHash: pw ? await hashPw(newCode, pw) : null,
     phase: 'setup',
     createdAt: now(),
     settings: { ...DEFAULT_SETTINGS, teamSize: GAMES[gameId].teamSize, mode },
@@ -463,6 +531,7 @@ function enterRoom() {
       const a = btn.dataset.host;
       if (a === 'reset' && !confirm('모든 낙찰을 취소하고 준비 단계로 돌아갈까요?')) return;
       if (a === 'finish' && !confirm('경매를 종료할까요?')) return;
+      if (a === 'autoAssign' && !confirm('남은 선수(대기·유찰)를 빈자리가 많은 팀부터 0P로 자동 배정할까요?\n티어가 겹치는 팀에는 넣지 않습니다.')) return;
       actions[a]();
     };
   });
@@ -474,6 +543,15 @@ function enterRoom() {
     if (b) actions.bid(Number(b.dataset.amount));
   };
 
+  $('#teams').onchange = (e) => {
+    const sel = e.target.closest('[data-cap-grade]');
+    if (sel) actions.setCaptainGrade(sel.dataset.capGrade, sel.value);
+  };
+  $('#btn-host-login').onclick = async () => {
+    const pw = prompt('진행자 비밀번호를 입력하세요.');
+    if (!pw) return;
+    if (await actions.claimHost(pw)) toast('진행자 권한을 가져왔습니다.');
+  };
   $('#teams').onkeydown = (e) => {
     const inp = e.target.closest('[data-points-input]');
     if (inp && e.key === 'Enter') document.querySelector(`[data-team-act="savePoints"][data-id="${inp.dataset.pointsInput}"]`).click();
@@ -564,6 +642,9 @@ function setupForms() {
     }
     s.mode = e.target.mode.value === 'director' ? 'director' : 'captain'; // 잠긴(disabled) 선택칸도 값 읽기
     s.uniqueGrade = e.target.uniqueGrade.checked;
+    s.reserveMin = e.target.reserveMin.checked;
+    const pw = e.target.hostPw.value;
+    if (pw) { actions.setHostPassword(pw).then((ok) => ok && toast('진행자 비밀번호를 바꿨습니다.')); e.target.hostPw.value = ''; }
     actions.saveSettings(s).then((ok) => ok && toast('규칙을 저장했습니다.'));
   };
   $('#form-captain').onsubmit = (e) => {
@@ -572,7 +653,7 @@ function setupForms() {
     const name = f.get('name').trim();
     const pts = f.get('points') === '' ? NaN : Number(f.get('points'));
     if (!name) return;
-    actions.addCaptain(name, pts);
+    actions.addCaptain(name, pts, f.get('grade'));
     e.target.reset();
     e.target.elements.name.focus();
   };
@@ -647,6 +728,8 @@ function render() {
   const roles = [host && '진행자', mine && `${mine.name} ${R(r)}`, myP && '선수'].filter(Boolean);
   $('#meta-me').textContent = `${me.name || '이름 없음'} · ${roles.join(' + ') || '관전자'}`;
   $('#btn-open-join').hidden = !!(myCaptainOf(r) || myPlayerOf(r)) || r.phase === 'done'; // 진행자도 팀장·선수로 참가 가능
+  $('#btn-host-login').hidden = host || !r.hostHash;
+  document.querySelectorAll('.captain-only').forEach((el) => { el.hidden = isDirector(r); });
 
   // 단계 표시
   const phaseText = {
@@ -718,14 +801,16 @@ function render() {
   $('#bid-controls').hidden = !canBid;
   if (canBid) {
     const roster = rosterOf(r, mine.id).length;
-    $('#my-team-line').innerHTML = `내 팀 <b>${esc(mine.name)}</b> · 잔여 <b>${fmt(mine.points)}</b> · 선수 ${roster}/${slotsOf(r)}`;
+    const maxBid = maxBidOf(r, mine);
+    $('#my-team-line').innerHTML = `내 팀 <b>${esc(mine.name)}</b> · 잔여 <b>${fmt(mine.points)}</b> · 선수 ${roster}/${slotsOf(r)}`
+      + (maxBid < mine.points ? ` · 최대 입찰 <b>${fmt(Math.max(0, maxBid))}</b> <span class="hint">(빈자리 몫 남김)</span>` : '');
     const base = minBidOf(r);
     const inc = r.settings.minIncrement;
     const amounts = [...new Set([base, (a?.bid || 0) + inc * 5, (a?.bid || 0) + inc * 10, (a?.bid || 0) + inc * 20])]
-      .filter((x) => x >= base && x <= mine.points);
+      .filter((x) => x >= base && x <= maxBid);
     $('#quick-bids').innerHTML = a
       ? amounts.map((x) => `<button class="btn" data-amount="${x}">${fmt(x)}</button>`).join('')
-        + `<button class="btn" data-amount="${mine.points}">올인 ${fmt(mine.points)}</button>`
+        + (maxBid >= base ? `<button class="btn" data-amount="${maxBid}">최대 ${fmt(maxBid)}</button>` : '<span class="hint">포인트가 부족해 입찰할 수 없습니다.</span>')
       : '';
     $('#bid-amount').placeholder = a ? `최소 ${fmt(base)}` : '입찰 대기';
     const g = a ? gradeBlocked(r, mine.id, r.players?.[a.playerId]) : 0;
@@ -748,6 +833,7 @@ function render() {
       sellNow: !!a?.bidderId,
       pass: !!a,
       requeue: r.phase === 'auction' && !a && unsold > 0,
+      autoAssign: r.phase === 'auction' && !a && players.some((p) => editable(p)),
       finish: r.phase === 'auction' && !a,
       reset: r.phase !== 'setup',
     };
@@ -761,7 +847,7 @@ function render() {
     if (el.value !== el.defaultValue) typed[el.dataset.pointsInput] = el.value;
   });
   $('#teams-sub').textContent = `${isDirector(r) ? '🎩 감독' : '👑 팀장'} 경매 · 팀마다 ${slotsOf(r)}명 경매`;
-  const anyGrade = players.some((p) => p.grade);
+  const anyGrade = players.some((p) => p.grade) || caps.some((c) => c.grade);
   $('#teams').innerHTML = caps.length ? caps.map((c) => {
     const roster = rosterOf(r, c.id);
     const empty = Math.max(0, slotsOf(r) - roster.length);
@@ -779,13 +865,15 @@ function render() {
         ${host ? `<div class="points-edit">
           <input type="number" min="0" step="10" value="${c.basePoints}" data-points-input="${c.id}" aria-label="${esc(c.name)} 시작 포인트">
           <button class="btn small" data-team-act="savePoints" data-id="${c.id}">포인트 저장</button>
+          ${isDirector(r) ? '' : `<select class="grade-sel ${c.grade ? `g${c.grade}` : ''}" data-cap-grade="${c.id}" title="팀장 본인 경매 티어">${['', ...GRADES].map((g) => `<option value="${g}" ${(c.grade || '') === g ? 'selected' : ''}>${g ? `팀장 ${g}티어` : '팀장 티어 -'}</option>`).join('')}</select>`}
         </div>` : ''}
+        ${!host && !isDirector(r) && c.grade ? `<div class="team-sub">팀장 <span class="tag grade g${c.grade}">${c.grade}티어</span></div>` : ''}
         <div class="roster">
           ${roster.map((p) => `<span class="slot" title="${esc([p.nick, p.tier, (p.positions || []).join('/')].filter(Boolean).join(' · '))}">${p.grade ? `<span class="slot-g g${p.grade}">${p.grade}</span>` : ''}${esc(p.name)}<span class="price">${fmt(p.price)}</span></span>`).join('')}
           ${'<span class="slot empty">빈 자리</span>'.repeat(empty)}
           <span class="roster-count">${roster.length}/${slotsOf(r)}</span>
         </div>
-        ${anyGrade ? `<div class="grade-dots" title="이미 뽑은 경매 티어">${GRADES.map((g) => `<span class="gd g${g} ${roster.some((p) => p.grade === g) ? 'on' : ''}">${g}</span>`).join('')}</div>` : ''}
+        ${anyGrade ? `<div class="grade-dots" title="이미 뽑은 경매 티어">${GRADES.map((g) => `<span class="gd g${g} ${teamGrades(r, c.id).includes(g) ? 'on' : ''}">${g}</span>`).join('')}</div>` : ''}
         ${btns.length ? `<div class="btn-row">${btns.join('')}</div>` : ''}
       </div>`;
   }).join('') : `<div class="empty-box">아직 ${R(r)}이 없습니다.<br><small>들어오는 사람이 ${R(r)} 역할을 고르거나, 진행자가 아래 설정에서 자리를 만들 수 있어요.</small></div>`;
@@ -831,6 +919,7 @@ function render() {
     const form = $('#form-settings');
     for (const [k, v] of Object.entries(r.settings)) if (form[k]) form[k].value = v;
     form.uniqueGrade.checked = uniqueGradeOn(r);
+    form.reserveMin.checked = r.settings.reserveMin !== false;
   }
 
   // 결과
@@ -915,7 +1004,7 @@ function renderResultCards(r, caps) {
           <div><small>인원</small><b>${members}명</b></div>
         </div>
         <ul class="rc-list">
-          ${isDirector(r) ? '' : `<li class="rc-captain"><span class="rc-badge">팀장</span><div class="rc-p"><b>${esc(c.name)}</b></div></li>`}
+          ${isDirector(r) ? '' : `<li class="rc-captain">${c.grade ? `<span class="tag grade g${c.grade}">${c.grade}티어</span>` : '<span class="rc-badge">팀장</span>'}<div class="rc-p"><b>${esc(c.name)}</b>${c.grade ? '<span class="rc-meta">팀장</span>' : ''}</div></li>`}
           ${roster.map((p) => `
             <li class="${p === top ? 'rc-top' : ''}">
               ${p.grade ? `<span class="tag grade g${p.grade}">${p.grade}티어</span>` : '<span class="rc-badge">-</span>'}
