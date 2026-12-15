@@ -33,8 +33,12 @@ export function joinPresence(code, clientId, name) {
   const me = ref(db, `auction_presence/${code}/${clientId}`);
   return onValue(ref(db, '.info/connected'), (s) => {
     if (s.val() !== true) return;
-    onDisconnect(me).remove().then(() => set(me, { name }));
+    onDisconnect(me).remove().then(() => set(me, { name: typeof name === 'function' ? name() : name }));
   });
+}
+
+export function updatePresence(code, clientId, name) {
+  return set(ref(db, `auction_presence/${code}/${clientId}`), { name });
 }
 
 export function watchPresence(code, cb) {

@@ -1,7 +1,7 @@
 import { GAMES, DEFAULT_SETTINGS } from './games.js';
 import { playShuffle } from './shuffle.js';
 import {
-  now, roomExists, createRoomData, watchRoom, mutateRoom, joinPresence, watchPresence,
+  now, roomExists, createRoomData, watchRoom, mutateRoom, joinPresence, watchPresence, updatePresence,
 } from './firebase.js';
 
 /* ───────────── 공용 도우미 ───────────── */
@@ -188,16 +188,49 @@ const actions = {
     delete r.players[id];
     if (r.queue) r.queue = queueOf(r);
   }),
-  registerSelf: (prof) => mutate((r) => {
-    need(r.phase !== 'done', '경매가 이미 끝났습니다.');
-    need(!myCaptainOf(r), `${R(r)}은 선수로 등록할 수 없습니다.`);
-    need(!myPlayerOf(r), '이미 내 프로필이 있습니다.');
-    const data = cleanProfile(r, prof);
-    const id = uid();
-    r.players = r.players || {};
-    r.players[id] = { id, ...data, clientId: me.id, self: true, status: 'waiting', order: now() };
-    if (r.queue) r.queue = [...queueOf(r), id];
-    addLog(r, `🙋 ${data.name} 님이 선수로 등록`);
+  // 입장 창에서 고른 역할로 참가 (선수 / 팀장 / 감독)
+  join: ({ role, slot, claim, prof }) => mutate((r) => {
+    need(!myCaptainOf(r) && !myPlayerOf(r), '이미 이 방에서 역할을 맡고 있습니다.');
+    if (role === 'player') {
+      need(r.phase !== 'done', '경매가 이미 끝났습니다.');
+      const data = cleanProfile(r, prof);
+      if (claim) {
+        const p = r.players?.[claim];
+        need(p && !p.clientId && editable(p), '이미 다른 사람이 가져간 프로필입니다. 다시 골라 주세요.');
+        Object.assign(p, data, { clientId: me.id });
+        addLog(r, `🙋 ${data.name} 님이 진행자가 등록해 둔 프로필로 참가`);
+      } else {
+        const id = uid();
+        r.players = r.players || {};
+        r.players[id] = { id, ...data, clientId: me.id, self: true, status: 'waiting', order: now() };
+        if (r.queue) r.queue = [...queueOf(r), id];
+        addLog(r, `🙋 ${data.name} 님이 선수로 등록`);
+      }
+      return;
+    }
+    need(role === (isDirector(r) ? 'director' : 'captain'), `이 방은 ${R(r)} 경매입니다. ${R(r)}을 골라 주세요.`);
+    if (slot === 'new') {
+      need(r.phase === 'setup', `경매가 시작된 뒤에는 새 ${R(r)} 자리를 만들 수 없습니다.`);
+      const id = uid();
+      const pts = r.settings.startPoints;
+      r.captains = r.captains || {};
+      r.captains[id] = { id, name: me.name, points: pts, basePoints: pts, order: now(), clientId: me.id, clientName: me.name };
+      addLog(r, `${isDirector(r) ? '🎩' : '👑'} ${me.name} 님이 ${R(r)}(으)로 참가 (새 팀)`);
+    } else {
+      const c = r.captains?.[slot];
+      need(c && !c.clientId, `이미 다른 사람이 맡은 자리입니다. 다시 골라 주세요.`);
+      c.clientId = me.id; c.clientName = me.name;
+      addLog(r, `${isDirector(r) ? '🎩' : '👑'} ${me.name} 님이 ${c.name} ${R(r)}(으)로 참가`);
+    }
+  }),
+  // 진행자는 어떤 선수의 프로필이든 수정 가능 (경매 중인 선수 제외)
+  editPlayer: (id, prof) => mutate((r) => {
+    hostOnly(r);
+    const p = r.players?.[id];
+    need(p, '없는 선수입니다.');
+    need(p.status !== 'current', '지금 경매 중인 선수는 수정할 수 없습니다.');
+    Object.assign(p, cleanProfile(r, prof));
+    addLog(r, `✏ 진행자가 ${p.name} 선수 프로필을 수정`);
   }),
   updateSelf: (prof) => mutate((r) => {
     const p = myPlayerOf(r);
@@ -214,14 +247,6 @@ const actions = {
       if (r.queue) r.queue = queueOf(r);
     } else p.clientId = null;
     addLog(r, `👋 ${p.name} 님이 선수 등록을 취소`);
-  }),
-  claimPlayer: (id) => mutate((r) => {
-    const p = r.players?.[id];
-    need(p && !p.clientId && editable(p), '가져올 수 없는 선수입니다.');
-    need(!myCaptainOf(r), `${R(r)}은 선수 프로필을 가져올 수 없습니다.`);
-    need(!myPlayerOf(r), '이미 내 프로필이 있습니다.');
-    p.clientId = me.id;
-    addLog(r, `🙋 ${me.name} 님이 '${p.name}' 선수 프로필을 가져감`);
   }),
   saveSettings: (s) => mutate((r) => {
     hostOnly(r);
@@ -348,7 +373,7 @@ function renderHome() {
     $('#create-name').focus();
   };
   $('#create-name').value = me.name;
-  $('#join-name').value = me.name;
+  $('#join-code').onkeydown = (e) => { if (e.key === 'Enter') $('#btn-join').click(); };
 
   $('#btn-create').onclick = async () => {
     const name = $('#create-name').value.trim();
@@ -368,10 +393,7 @@ function renderHome() {
 
   $('#btn-join').onclick = async () => {
     const c = $('#join-code').value.trim().toUpperCase();
-    const name = $('#join-name').value.trim();
     if (!c) return toast('방 코드를 입력하세요.', true);
-    if (!name) return toast('닉네임을 입력하세요.', true);
-    me.name = name;
     if (!(await roomExists(c))) return toast('존재하지 않는 방입니다.', true);
     location.search = `?room=${c}`;
   };
@@ -458,13 +480,15 @@ function enterRoom() {
     const act = b.dataset.poolAct;
     if (act === 'removePlayer' && !confirm('이 선수를 삭제할까요?')) return;
     if (act === 'revertSale' && !confirm('낙찰을 취소하고 포인트를 돌려줄까요?')) return;
-    if (act === 'claimPlayer' && !confirm('이 선수가 나인가요? 내 프로필로 가져오면 직접 수정할 수 있습니다.')) return;
+    if (act === 'editPlayer') return openEditDialog(b.dataset.id);
     actions[act](b.dataset.id);
   };
 
   setupForms();
+  setupJoinDialog();
+  setupEditDialog();
 
-  joinPresence(code, me.id, me.name);
+  joinPresence(code, me.id, () => me.name);
   watchPresence(code, (p) => {
     const names = values(p).map((x) => x.name);
     $('#meta-online').textContent = `접속 ${names.length}명`;
@@ -481,6 +505,8 @@ function enterRoom() {
     room = r;
     if (isFirst) onFirstLoad();
     render();
+    // 처음 들어왔고 아직 역할이 없으면 입장 창 열기
+    if (isFirst && needsJoin(r) && !localStorage.getItem(seenKey())) openJoinDialog();
   });
 
   setInterval(tick, 100);
@@ -531,11 +557,10 @@ function setupForms() {
     e.preventDefault();
     const f = new FormData(e.target);
     const prof = { name: f.get('name'), nick: f.get('nick'), tier: f.get('tier'), positions: f.getAll('pos'), memo: f.get('memo') };
-    if (myPlayerOf(room)) actions.updateSelf(prof).then((ok) => ok && toast('프로필을 저장했습니다.'));
-    else actions.registerSelf(prof).then((ok) => ok && toast('선수로 등록했습니다!'));
+    actions.updateSelf(prof).then((ok) => ok && toast('프로필을 저장했습니다.'));
   };
   $('#btn-profile-withdraw').onclick = () => {
-    if (confirm('선수 등록을 취소할까요?')) actions.withdrawSelf();
+    if (confirm('선수 등록을 취소할까요? (관전자가 됩니다)')) actions.withdrawSelf();
   };
   $('#form-player').onsubmit = (e) => {
     e.preventDefault();
@@ -588,7 +613,10 @@ function render() {
   const players = playersOf(r);
 
   // 상단 정보
-  $('#meta-me').textContent = `${me.name || '이름 없음'} · ${host ? '진행자' : ''}${host && mine ? ' + ' : ''}${mine ? `${mine.name} ${R(r)}` : ''}${!host && !mine ? '관전자' : ''}`;
+  const myP = myPlayerOf(r);
+  const roles = [host && '진행자', mine && `${mine.name} ${R(r)}`, myP && '선수'].filter(Boolean);
+  $('#meta-me').textContent = `${me.name || '이름 없음'} · ${roles.join(' + ') || '관전자'}`;
+  $('#btn-open-join').hidden = !needsJoin(r) || r.phase === 'done';
 
   // 단계 표시
   const phaseText = {
@@ -604,8 +632,8 @@ function render() {
     ? `<div class="sp-name">${esc(cur.name)}</div>
        ${cur.nick ? `<div class="sp-nick">🎮 ${esc(cur.nick)}</div>` : ''}
        <div class="sp-tags">${playerTags(cur)}</div>
-       ${cur.memo ? `<div class="muted" style="margin-top:6px">${esc(cur.memo)}</div>` : ''}`
-    : `<div class="muted">${r.phase === 'done' ? '모든 경매가 끝났습니다.' : '경매 중인 선수가 없습니다.'}</div>`;
+       ${cur.memo ? `<div class="sp-memo">“${esc(cur.memo)}”</div>` : ''}`
+    : `<div class="stage-empty">${r.phase === 'done' ? '🏁 모든 경매가 끝났습니다.' : r.phase === 'setup' ? '진행자가 경매를 시작하면 여기에 선수가 나옵니다.' : '다음 선수를 기다리는 중…'}</div>`;
   $('#stage-bid').textContent = a ? fmt(a.bid) : '-';
   const bidder = a?.bidderId && r.captains?.[a.bidderId];
   $('#stage-bidder').textContent = a ? (bidder ? `최고 입찰: ${bidder.name}` : '아직 입찰 없음') : '';
@@ -697,32 +725,33 @@ function render() {
   document.querySelectorAll('[data-points-input]').forEach((el) => {
     if (el.value !== el.defaultValue) typed[el.dataset.pointsInput] = el.value;
   });
+  $('#teams-sub').textContent = `${isDirector(r) ? '🎩 감독' : '👑 팀장'} 경매 · 팀마다 ${slotsOf(r)}명 경매`;
   $('#teams').innerHTML = caps.length ? caps.map((c) => {
     const roster = rosterOf(r, c.id);
     const empty = Math.max(0, slotsOf(r) - roster.length);
     const btns = [];
-    if (!c.clientId && !mine && !myPlayerOf(r)) btns.push(`<button class="btn small" data-team-act="claimCaptain" data-id="${c.id}">이 ${R(r)}(으)로 참가</button>`);
     if (c.clientId === me.id) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">나가기</button>`);
     else if (host && c.clientId) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">해제</button>`);
     if (host && r.phase === 'setup') btns.push(`<button class="btn small ghost danger" data-team-act="removeCaptain" data-id="${c.id}">삭제</button>`);
     return `
       <div class="team ${c.clientId === me.id ? 'mine' : ''} ${a?.bidderId === c.id ? 'leading' : ''}">
         <div class="team-head">
-          <div><div class="team-name">${isDirector(r) ? '🎩' : '👑'} ${esc(c.name)}</div>
-            <div class="team-sub">${c.clientId ? `접속: ${esc(c.clientName)}` : '아직 아무도 참가하지 않음'} · 시작 ${fmt(c.basePoints)}</div></div>
-          <div class="team-points">${fmt(c.points)}</div>
+          <div><div class="team-name">${isDirector(r) ? '🎩' : '👑'} ${esc(c.name)}${c.clientId === me.id ? ' <span class="me-tag">나</span>' : ''}</div>
+            <div class="team-sub">${c.clientId ? `● ${esc(c.clientName)} 접속` : '○ 비어 있는 자리'} · 시작 ${fmt(c.basePoints)}</div></div>
+          <div class="team-points"><small>잔여</small>${fmt(c.points)}</div>
         </div>
         ${host ? `<div class="points-edit">
           <input type="number" min="0" step="10" value="${c.basePoints}" data-points-input="${c.id}" aria-label="${esc(c.name)} 시작 포인트">
           <button class="btn small" data-team-act="savePoints" data-id="${c.id}">포인트 저장</button>
         </div>` : ''}
         <div class="roster">
-          ${roster.map((p) => `<span class="slot" title="${esc(p.nick)}">${esc(p.name)}<span class="price">${fmt(p.price)}</span></span>`).join('')}
+          ${roster.map((p) => `<span class="slot" title="${esc([p.nick, p.tier, (p.positions || []).join('/')].filter(Boolean).join(' · '))}">${esc(p.name)}<span class="price">${fmt(p.price)}</span></span>`).join('')}
           ${'<span class="slot empty">빈 자리</span>'.repeat(empty)}
+          <span class="roster-count">${roster.length}/${slotsOf(r)}</span>
         </div>
         ${btns.length ? `<div class="btn-row">${btns.join('')}</div>` : ''}
       </div>`;
-  }).join('') : `<div class="muted">아직 ${R(r)}이 없습니다.</div>`;
+  }).join('') : `<div class="empty-box">아직 ${R(r)}이 없습니다.<br><small>들어오는 사람이 ${R(r)} 역할을 고르거나, 진행자가 아래 설정에서 자리를 만들 수 있어요.</small></div>`;
 
   Object.entries(typed).forEach(([id, v]) => {
     const el = document.querySelector(`[data-points-input="${id}"]`);
@@ -734,7 +763,10 @@ function render() {
   const canStartOne = host && r.phase === 'auction' && !a;
   const item = (p, extra = '') => `
     <li class="${p.status === 'current' ? 'current' : ''}">
-      <div class="p-info"><span>${p.clientId ? '<span title="본인이 접속해 있음">🙋</span> ' : ''}${esc(p.name)}${p.nick ? ` <span class="p-nick">${esc(p.nick)}</span>` : ''}</span><span class="p-sub">${playerSub(p)}${extra}</span></div>
+      <div class="p-info">
+        <div class="p-line">${p.clientId ? '<span class="p-self" title="본인이 접속해서 작성">🙋</span>' : ''}<b>${esc(p.name)}</b>${p.nick ? `<span class="p-nick">${esc(p.nick)}</span>` : ''}</div>
+        <div class="p-tags">${playerTags(p)}${p.memo ? `<span class="p-memo">${esc(p.memo)}</span>` : ''}${extra}</div>
+      </div>
       <div class="p-actions">${poolButtons(p, host, canStartOne, r)}</div>
     </li>`;
   const by = (st) => players.filter((p) => (Array.isArray(st) ? st.includes(p.status) : p.status === st));
@@ -742,9 +774,9 @@ function render() {
   const waiting = by(['current', 'waiting']).sort((x, y) => (qIndex[x.id] ?? 1e9) - (qIndex[y.id] ?? 1e9));
   const unsold = by('unsold');
   const sold = by('sold');
-  $('#pool-waiting').innerHTML = waiting.map((p) => item(p)).join('') || '<li class="muted">없음</li>';
-  $('#pool-unsold').innerHTML = unsold.map((p) => item(p)).join('') || '<li class="muted">없음</li>';
-  $('#pool-sold').innerHTML = sold.map((p) => item(p, ` → ${esc(r.captains?.[p.captainId]?.name || '?')} · ${fmt(p.price)}`)).join('') || '<li class="muted">없음</li>';
+  $('#pool-waiting').innerHTML = waiting.map((p) => item(p)).join('') || '<li class="empty">없음</li>';
+  $('#pool-unsold').innerHTML = unsold.map((p) => item(p)).join('') || '<li class="empty">없음</li>';
+  $('#pool-sold').innerHTML = sold.map((p) => item(p, `<span class="p-sold">→ ${esc(r.captains?.[p.captainId]?.name || '?')} · ${fmt(p.price)}</span>`)).join('') || '<li class="empty">없음</li>';
   $('#cnt-waiting').textContent = waiting.length;
   $('#cnt-unsold').textContent = unsold.length;
   $('#cnt-sold').textContent = sold.length;
@@ -786,43 +818,165 @@ let lastProfileKey = null;
 function renderProfile(r) {
   const p = myPlayerOf(r);
   const panel = $('#profile-panel');
-  panel.hidden = !!myCaptainOf(r) || (!p && r.phase === 'done');
-  if (panel.hidden) return;
+  panel.hidden = !p;
+  if (!p) { lastProfileKey = null; return; }
   const form = $('#form-profile');
-  const canEdit = !p || editable(p);
+  const canEdit = editable(p);
   form.querySelectorAll('input, select, button').forEach((el) => { el.disabled = !canEdit; });
-  $('#btn-profile-save').textContent = p ? '프로필 저장' : '선수로 등록';
-  $('#btn-profile-withdraw').hidden = !p || !canEdit;
-  const team = p?.captainId && r.captains?.[p.captainId];
-  $('#profile-note').innerHTML = !p
-    ? '선수로 참가한다면 직접 프로필을 등록하세요. 진행자가 이미 등록해 뒀다면 선수 목록에서 <b>“이게 나예요”</b>를 누르세요.'
-    : p.status === 'sold' ? `🎉 <b>${esc(team?.name || '?')}</b> 팀에 ${fmt(p.price)}로 낙찰되었습니다!`
-      : p.status === 'current' ? '🔴 지금 경매 중입니다!'
-        : '등록 완료! 경매에 나가기 전까지 언제든 수정할 수 있습니다.';
+  $('#btn-profile-withdraw').hidden = !canEdit;
+  const team = p.captainId && r.captains?.[p.captainId];
+  $('#profile-note').innerHTML = p.status === 'sold' ? `🎉 <b>${esc(team?.name || '?')}</b> 팀에 ${fmt(p.price)}로 낙찰되었습니다!`
+    : p.status === 'current' ? '🔴 지금 경매 중입니다!'
+      : '경매에 나가기 전까지 언제든 수정할 수 있습니다.';
 
   // 저장된 값이 바뀌었을 때만 입력칸을 채움 (입력 중인 내용은 유지)
-  const key = p ? JSON.stringify([p.id, p.name, p.nick, p.tier, p.positions, p.memo]) : 'none';
+  const key = JSON.stringify([p.id, p.name, p.nick, p.tier, p.positions, p.memo]);
   if (key === lastProfileKey) return;
   lastProfileKey = key;
-  form.elements.name.value = p?.name ?? me.name;
-  form.elements.nick.value = p?.nick ?? '';
-  form.elements.tier.value = p?.tier ?? '';
-  form.elements.memo.value = p?.memo ?? '';
-  form.querySelectorAll('[name=pos]').forEach((el) => { el.checked = !!p?.positions?.includes(el.value); });
+  fillProfile(form, p);
+}
+
+// 프로필 입력칸 채우기/읽기 (내 프로필, 입장 창, 진행자 수정 창 공용)
+function fillProfile(form, p) {
+  const el = form.elements;
+  if (el.name) el.name.value = p?.name ?? '';
+  el.nick.value = p?.nick ?? '';
+  el.tier.value = p?.tier ?? '';
+  el.memo.value = p?.memo ?? '';
+  form.querySelectorAll('[name=pos]').forEach((x) => { x.checked = !!p?.positions?.includes(x.value); });
+}
+function readProfile(form, name) {
+  const f = new FormData(form);
+  return { name: name ?? f.get('name'), nick: f.get('nick'), tier: f.get('tier'), positions: f.getAll('pos'), memo: f.get('memo') };
+}
+
+/* 입장 창: 닉네임 · 역할 · (선수면) 게임별 프로필 · (팀장/감독이면) 맡을 팀 */
+const seenKey = () => `auction.joined.${code}`;
+function needsJoin(r) { return !isHost(r) && !myCaptainOf(r) && !myPlayerOf(r); }
+
+function openJoinDialog() {
+  const r = room;
+  const form = $('#form-join');
+  const el = form.elements;
+  const leaderRole = isDirector(r) ? 'director' : 'captain';
+  $('#join-game').textContent = game.name;
+  $('#join-game-short').textContent = `· ${game.short}에 맞는 항목`;
+  $('#join-desc').textContent = `${isDirector(r) ? '🎩 감독' : '👑 팀장'} 경매 · 팀 ${r.settings.teamSize}인 · 방 코드 ${code}`;
+  el.nickname.value = me.name;
+  // 이 방의 경매 방식과 다른 리더 역할은 고를 수 없게
+  for (const opt of el.role.options) {
+    if (opt.value === 'captain' || opt.value === 'director') {
+      opt.disabled = opt.value !== leaderRole;
+      opt.textContent = opt.textContent.replace(/ \(.*방은.*\)$/, '') + (opt.disabled ? ` (이 방은 ${R(r)} 경매라 선택 불가)` : '');
+    }
+  }
+  if (r.phase === 'done') el.role.value = 'spectator';
+  else if (el.role.selectedOptions[0]?.disabled) el.role.value = 'player';
+
+  // 진행자가 미리 등록해 둔 선수 (아직 주인 없는 프로필)
+  const free = playersOf(r).filter((p) => !p.clientId && editable(p));
+  el.claim.innerHTML = '<option value="">새로 작성할게요</option>'
+    + free.map((p) => `<option value="${p.id}">${esc(p.name)}${p.nick ? ` (${esc(p.nick)})` : ''}</option>`).join('');
+  $('#claim-field').hidden = !free.length;
+  el.claim.value = '';
+  fillProfile(form, null);
+
+  // 남은 팀 자리
+  const open = captainsOf(r).filter((c) => !c.clientId);
+  el.slot.innerHTML = open.map((c) => `<option value="${c.id}">${esc(c.name)} 자리 (${fmt(c.points)})</option>`).join('')
+    + (r.phase === 'setup' ? `<option value="new">+ 내 닉네임으로 새 팀 만들기 (${fmt(r.settings.startPoints)})</option>` : '');
+  if (!el.slot.options.length) el.slot.innerHTML = '<option value="" disabled selected>남은 자리가 없습니다</option>';
+
+  updateJoinRole();
+  $('#dlg-join').showModal();
+}
+
+function updateJoinRole() {
+  const r = room;
+  const el = $('#form-join').elements;
+  const role = el.role.value;
+  const isLeader = role === 'captain' || role === 'director';
+  $('#join-player').hidden = role !== 'player';
+  $('#join-leader').hidden = !isLeader;
+  $('#role-hint').textContent = {
+    player: '경매에 나갈 선수 프로필을 작성합니다. 경매에 나가기 전까지 수정할 수 있어요.',
+    captain: '팀장은 본인도 선수로 뛰고, 나머지 팀원을 포인트로 입찰합니다.',
+    director: '감독은 직접 뛰지 않고, 팀원 전원을 포인트로 입찰합니다.',
+    spectator: '경매 화면을 구경만 합니다. 나중에 상단의 “참가하기”로 역할을 고를 수 있어요.',
+  }[role];
+  $('#btn-join-submit').textContent = role === 'spectator' ? '관전하기' : '입장하기';
+  el.nick.required = false;
+  el.slot.required = isLeader;
+  if (r.phase === 'done' && role !== 'spectator') $('#role-hint').textContent = '경매가 끝난 방입니다. 관전만 할 수 있어요.';
+}
+
+function setupJoinDialog() {
+  const form = $('#form-join');
+  form.elements.role.onchange = updateJoinRole;
+  form.elements.claim.onchange = () => {
+    const p = room.players?.[form.elements.claim.value];
+    fillProfile(form, p || null);
+    if (p) form.elements.nickname.value = p.name;
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const el = form.elements;
+    const name = el.nickname.value.trim();
+    if (!name) return toast('닉네임을 입력하세요.', true);
+    const role = el.role.value;
+    me.name = name;
+    updatePresence(code, me.id, name);
+    if (role === 'spectator') {
+      localStorage.setItem(seenKey(), '1');
+      $('#dlg-join').close();
+      render();
+      return;
+    }
+    if (room.phase === 'done') return toast('경매가 끝난 방입니다.', true);
+    if ((role === 'captain' || role === 'director') && !el.slot.value) return toast('맡을 수 있는 자리가 없습니다.', true);
+    const ok = await actions.join({ role, slot: el.slot.value, claim: el.claim.value, prof: readProfile(form, name) });
+    if (ok) {
+      localStorage.setItem(seenKey(), '1');
+      $('#dlg-join').close();
+      toast(role === 'player' ? '선수로 참가했습니다!' : `${R(room)}(으)로 참가했습니다!`);
+    }
+  };
+  // ESC로 닫으면 관전자로 둠
+  $('#dlg-join').addEventListener('cancel', () => { localStorage.setItem(seenKey(), '1'); });
+  $('#btn-open-join').onclick = openJoinDialog;
+}
+
+/* 진행자: 선수 프로필 수정 창 */
+let editingId = null;
+function openEditDialog(id) {
+  const p = room.players?.[id];
+  if (!p) return;
+  editingId = id;
+  const form = $('#form-edit');
+  fillProfile(form, p);
+  $('#edit-desc').textContent = p.clientId ? '본인이 접속해서 작성한 프로필입니다. 수정하면 본인 화면에도 바로 반영됩니다.' : '진행자가 등록한 프로필입니다.';
+  $('#dlg-edit').showModal();
+}
+function setupEditDialog() {
+  $('#btn-edit-cancel').onclick = () => $('#dlg-edit').close();
+  $('#form-edit').onsubmit = async (e) => {
+    e.preventDefault();
+    const ok = await actions.editPlayer(editingId, readProfile(e.target));
+    if (ok) { $('#dlg-edit').close(); toast('프로필을 수정했습니다.'); }
+  };
 }
 
 function poolButtons(p, host, canStartOne, r) {
   const b = [];
-  // 진행자가 미리 등록해 둔 선수를 본인이 가져가기
-  if (!p.clientId && editable(p) && r.phase !== 'done' && !myPlayerOf(r) && !myCaptainOf(r)) {
-    b.push(`<button class="btn small ghost" data-pool-act="claimPlayer" data-id="${p.id}">이게 나예요</button>`);
+  if (!host) return '';
+  if (p.status !== 'current') {
+    b.push(`<button class="btn small ghost" data-pool-act="editPlayer" data-id="${p.id}" title="프로필 수정">✏</button>`);
   }
-  if (!host) return b.join('');
   if (canStartOne && (p.status === 'waiting' || p.status === 'unsold')) {
     b.push(`<button class="btn small" data-pool-act="next" data-id="${p.id}">경매</button>`);
   }
   if (p.status === 'waiting' || p.status === 'unsold') {
-    b.push(`<button class="btn small ghost danger" data-pool-act="removePlayer" data-id="${p.id}">✕</button>`);
+    b.push(`<button class="btn small ghost danger" data-pool-act="removePlayer" data-id="${p.id}" title="삭제">✕</button>`);
   }
   if (p.status === 'sold' && !r.auction) {
     b.push(`<button class="btn small ghost" data-pool-act="revertSale" data-id="${p.id}">낙찰취소</button>`);
@@ -867,12 +1021,4 @@ function tick() {
 const params = new URLSearchParams(location.search);
 code = (params.get('room') || '').toUpperCase() || null;
 renderHome();
-if (code) {
-  if (!me.name) {
-    $('#join-code').value = code;
-    $('#join-name').focus();
-    toast('닉네임을 입력하고 입장하세요.');
-  } else {
-    enterRoom();
-  }
-}
+if (code) enterRoom();

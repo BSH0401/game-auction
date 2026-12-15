@@ -10,48 +10,50 @@
   <header class="topbar">
     <a class="brand" href="./">🎲 내전 경매</a>
     <div id="room-meta" class="room-meta" hidden>
-      <span id="meta-game" class="badge"></span>
-      <span>방 코드 <b id="meta-code"></b></span>
-      <button id="btn-copy-link" class="btn small ghost">🔗 링크 복사</button>
-      <span id="meta-me" class="muted"></span>
-      <span id="meta-online" class="muted"></span>
+      <span id="meta-game" class="chip game"></span>
+      <button id="btn-copy-link" class="chip code" title="클릭하면 입장 링크가 복사됩니다">
+        방 코드 <b id="meta-code"></b> <span aria-hidden="true">🔗</span>
+      </button>
+      <span id="meta-me" class="chip"></span>
+      <span id="meta-online" class="chip subtle"></span>
+      <button id="btn-open-join" class="btn small primary" hidden>참가하기</button>
     </div>
   </header>
 
   <!-- ───────── 홈: 게임 선택 ───────── -->
-  <main id="view-home" class="container">
+  <main id="view-home" class="container narrow">
     <section class="hero">
       <h1>내전 팀 경매</h1>
-      <p class="muted">게임을 고르고 방을 만든 뒤, 링크를 공유하면 팀장(또는 감독)들이 들어와 실시간으로 입찰합니다.</p>
+      <p>게임을 고르고 방을 만든 뒤 링크를 공유하세요.<br>들어온 사람은 선수·팀장·감독 중 역할을 골라 참가합니다.</p>
     </section>
 
-    <h2 class="section-title">1. 게임 선택</h2>
-    <div id="game-grid" class="game-grid"></div>
+    <section>
+      <h2 class="step"><span>1</span> 게임 선택</h2>
+      <div id="game-grid" class="game-grid"></div>
+    </section>
 
     <div class="home-panels">
       <section id="create-panel" class="panel">
-        <h3>2. 방 만들기 <span id="create-game-label" class="muted"></span></h3>
-        <label>내 닉네임 (진행자)
+        <h2 class="step"><span>2</span> 방 만들기 <small id="create-game-label"></small></h2>
+        <label class="field">내 닉네임 (진행자)
           <input id="create-name" maxlength="16" placeholder="닉네임">
         </label>
-        <label>경매 방식
+        <label class="field">경매 방식
           <select id="create-mode">
-            <option value="captain">팀장 경매 — 팀장도 선수로 뛰고, 나머지 자리를 경매로 채움</option>
-            <option value="director">감독 경매 — 감독은 뛰지 않고, 팀원 전원을 경매로 채움</option>
+            <option value="captain">👑 팀장 경매 — 팀장도 선수로 뛰고, 나머지 자리를 경매로 채움</option>
+            <option value="director">🎩 감독 경매 — 감독은 뛰지 않고, 팀원 전원을 경매로 채움</option>
           </select>
         </label>
-        <button id="btn-create" class="btn primary" disabled>게임을 먼저 선택하세요</button>
+        <button id="btn-create" class="btn primary big" disabled>게임을 먼저 선택하세요</button>
       </section>
 
       <section class="panel">
-        <h3>또는 기존 방 입장</h3>
-        <label>방 코드
-          <input id="join-code" maxlength="6" placeholder="예: K7P2Q" style="text-transform:uppercase">
+        <h2 class="step"><span>↪</span> 코드로 입장</h2>
+        <label class="field">방 코드
+          <input id="join-code" class="code-input" maxlength="6" placeholder="K7P2Q" autocomplete="off">
         </label>
-        <label>내 닉네임
-          <input id="join-name" maxlength="16" placeholder="닉네임">
-        </label>
-        <button id="btn-join" class="btn">입장하기</button>
+        <p class="hint">입장하면 닉네임과 역할(선수·팀장·감독·관전자)을 고르고, 그 방 게임에 맞는 프로필을 작성합니다.</p>
+        <button id="btn-join" class="btn big">입장하기</button>
       </section>
     </div>
   </main>
@@ -65,11 +67,12 @@
         <div id="stage-player" class="stage-player"></div>
         <div class="bid-row">
           <div>
-            <div class="muted small">현재 입찰가</div>
+            <div class="label">현재 입찰가</div>
             <div id="stage-bid" class="stage-bid">-</div>
-            <div id="stage-bidder" class="muted"></div>
+            <div id="stage-bidder" class="stage-bidder"></div>
           </div>
           <div class="timer">
+            <div class="label">남은 시간</div>
             <div id="timer-text" class="timer-text">--</div>
             <div class="timer-bar"><div id="timer-fill"></div></div>
           </div>
@@ -85,124 +88,183 @@
         </div>
 
         <div id="host-controls" class="host-controls" hidden>
-          <div class="muted small">진행자 메뉴</div>
+          <div class="label">진행자 메뉴</div>
           <div class="btn-row">
-            <button data-host="start" class="btn primary">▶ 경매 시작</button>
+            <button data-host="start" class="btn primary big">▶ 경매 시작 (순서 추첨)</button>
             <button data-host="next" class="btn primary">▶ 다음 선수</button>
-            <button data-host="shuffle" class="btn">🔀 남은 순서 다시 섞기</button>
             <button data-host="pause" class="btn">⏸ 일시정지</button>
-            <button data-host="resume" class="btn">▶ 재개</button>
+            <button data-host="resume" class="btn primary">▶ 재개</button>
             <button data-host="sellNow" class="btn">🔨 즉시 낙찰</button>
             <button data-host="pass" class="btn">⏭ 유찰 처리</button>
-            <button data-host="requeue" class="btn">♻ 유찰 선수 재경매</button>
-            <button data-host="finish" class="btn">🏁 경매 종료</button>
-            <button data-host="reset" class="btn danger">⟲ 처음부터 다시</button>
+          </div>
+          <div class="btn-row secondary">
+            <button data-host="shuffle" class="btn small">🔀 남은 순서 다시 섞기</button>
+            <button data-host="requeue" class="btn small">♻ 유찰 선수 재경매</button>
+            <button data-host="finish" class="btn small">🏁 경매 종료</button>
+            <button data-host="reset" class="btn small danger">⟲ 처음부터 다시</button>
           </div>
         </div>
       </section>
 
       <!-- 팀 현황 -->
       <section class="panel">
-        <h3>팀 현황</h3>
+        <div class="panel-head"><h3>팀 현황</h3><span id="teams-sub" class="hint"></span></div>
         <div id="teams" class="teams"></div>
       </section>
     </div>
 
-    <!-- 내 선수 프로필 (접속한 선수가 직접 작성) -->
-    <section id="profile-panel" class="panel" hidden>
-      <h3>🙋 내 선수 프로필</h3>
-      <p id="profile-note" class="muted small"></p>
+    <!-- 경매 순서 -->
+    <section id="order-panel" class="panel" hidden>
+      <div class="panel-head"><h3>경매 순서</h3><span class="hint">추첨된 순서대로 진행됩니다</span></div>
+      <div id="order-strip" class="order-strip"></div>
+    </section>
+
+    <!-- 내 선수 프로필 -->
+    <section id="profile-panel" class="panel profile-panel" hidden>
+      <div class="panel-head"><h3>🙋 내 선수 프로필</h3><span id="profile-note" class="hint"></span></div>
       <form id="form-profile" class="profile-form">
-        <label>이름<input name="name" maxlength="20" required></label>
-        <label>인게임 닉네임<input name="nick" maxlength="32" placeholder="예: Hide on bush#KR1"></label>
-        <label class="tier-field">티어<select name="tier" class="sel-tier"></select></label>
-        <label class="wide">포지션<div class="pos-checks"></div></label>
-        <label class="wide">메모 (주력 캐릭터, 한마디 등)<input name="memo" maxlength="40"></label>
+        <label class="field">이름<input name="name" maxlength="20" required></label>
+        <label class="field">인게임 닉네임<input name="nick" maxlength="32" placeholder="예: Hide on bush#KR1"></label>
+        <label class="field tier-field">티어<select name="tier" class="sel-tier"></select></label>
+        <div class="field wide">포지션<div class="pos-checks"></div></div>
+        <label class="field wide">메모 (주력 캐릭터, 한마디 등)<input name="memo" maxlength="40"></label>
         <div class="btn-row wide">
-          <button class="btn primary" id="btn-profile-save">선수로 등록</button>
-          <button type="button" class="btn ghost danger" id="btn-profile-withdraw" hidden>등록 취소</button>
+          <button class="btn primary" id="btn-profile-save">프로필 저장</button>
+          <button type="button" class="btn ghost danger" id="btn-profile-withdraw">선수 등록 취소</button>
         </div>
       </form>
     </section>
 
-    <!-- 경매 순서 -->
-    <section id="order-panel" class="panel" hidden>
-      <h3>경매 순서</h3>
-      <div id="order-strip" class="order-strip"></div>
-    </section>
-
     <!-- 선수 목록 -->
     <section class="panel">
-      <h3>선수 목록</h3>
+      <div class="panel-head"><h3>선수 목록</h3><span class="hint">🙋 = 본인이 접속해서 직접 작성한 프로필</span></div>
       <div class="pool-grid">
-        <div><h4>대기 <span id="cnt-waiting" class="muted"></span></h4><ul id="pool-waiting" class="pool"></ul></div>
-        <div><h4>유찰 <span id="cnt-unsold" class="muted"></span></h4><ul id="pool-unsold" class="pool"></ul></div>
-        <div><h4>낙찰 <span id="cnt-sold" class="muted"></span></h4><ul id="pool-sold" class="pool"></ul></div>
+        <div class="pool-col"><h4>대기 <span id="cnt-waiting" class="count"></span></h4><ul id="pool-waiting" class="pool"></ul></div>
+        <div class="pool-col"><h4>유찰 <span id="cnt-unsold" class="count"></span></h4><ul id="pool-unsold" class="pool"></ul></div>
+        <div class="pool-col"><h4>낙찰 <span id="cnt-sold" class="count"></span></h4><ul id="pool-sold" class="pool"></ul></div>
       </div>
     </section>
 
     <!-- 진행자 설정 -->
-    <section id="setup-panel" class="panel" hidden>
-      <h3>⚙ 진행자 설정</h3>
+    <details id="setup-panel" class="panel setup-panel" open hidden>
+      <summary><h3>⚙ 진행자 설정</h3><span class="hint">눌러서 접기/펼치기</span></summary>
       <div class="setup-grid">
-        <div>
+        <div class="card">
           <h4>경매 규칙</h4>
-          <form id="form-settings" class="form-grid">
-            <label>경매 방식<select name="mode">
-              <option value="captain">팀장 경매 (팀장도 선수)</option>
-              <option value="director">감독 경매 (감독은 안 뜀)</option>
+          <form id="form-settings" class="form-grid two">
+            <label class="field wide">경매 방식<select name="mode">
+              <option value="captain">👑 팀장 경매 (팀장도 선수)</option>
+              <option value="director">🎩 감독 경매 (감독은 안 뜀)</option>
             </select></label>
-            <label><span id="teamsize-label">팀 인원 (팀장 포함)</span><input name="teamSize" type="number" min="2" max="10"></label>
-            <label>시작 포인트<input name="startPoints" type="number" min="0" step="10"></label>
-            <label>선수당 시간(초)<input name="bidTime" type="number" min="5" max="120"></label>
-            <label>입찰 시 연장(초)<input name="extendTime" type="number" min="0" max="60"></label>
-            <label>최소 입찰 단위<input name="minIncrement" type="number" min="1"></label>
-            <button class="btn">규칙 저장</button>
+            <label class="field"><span id="teamsize-label">팀 인원 (팀장 포함)</span><input name="teamSize" type="number" min="2" max="10"></label>
+            <label class="field">시작 포인트<input name="startPoints" type="number" min="0" step="10"></label>
+            <label class="field">선수당 시간(초)<input name="bidTime" type="number" min="5" max="120"></label>
+            <label class="field">입찰 시 연장(초)<input name="extendTime" type="number" min="0" max="60"></label>
+            <label class="field">최소 입찰 단위<input name="minIncrement" type="number" min="1"></label>
+            <div class="field end"><button class="btn">규칙 저장</button></div>
           </form>
         </div>
-        <div>
-          <h4><span class="role">팀장</span> 추가</h4>
+        <div class="card">
+          <h4><span class="role">팀장</span> 자리 만들기</h4>
           <form id="form-captain" class="form-grid">
-            <label><span class="role">팀장</span> 이름<input name="name" maxlength="16" required></label>
-            <label>포인트 (비우면 시작 포인트)<input name="points" type="number" min="0" step="10"></label>
+            <label class="field"><span class="role">팀장</span> 이름<input name="name" maxlength="16" required></label>
+            <label class="field">포인트 (비우면 시작 포인트)<input name="points" type="number" min="0" step="10"></label>
             <button class="btn"><span class="role">팀장</span> 추가</button>
           </form>
-          <p class="muted small"><span class="role">팀장</span>은 링크로 들어와서 팀 현황의 <b>“이 <span class="role">팀장</span>으로 참가”</b>를 누르면 입찰할 수 있습니다.</p>
+          <p class="hint">들어오는 사람이 입장할 때 역할을 <b><span class="role">팀장</span></b>으로 고르면 직접 자리를 만들거나 여기서 만든 자리를 맡을 수 있습니다.</p>
         </div>
-        <div>
-          <h4>선수 대신 등록</h4>
-          <p class="muted small" style="margin:-6px 0 8px">접속한 선수는 직접 프로필을 씁니다. 여기서는 <b>안 들어온 선수</b>만 등록하세요.</p>
+        <div class="card">
+          <h4>선수 대신 등록 <small>안 들어온 선수만</small></h4>
           <form id="form-player" class="form-grid">
-            <label>이름<input name="name" maxlength="20" required></label>
-            <label>인게임 닉네임<input name="nick" maxlength="32" placeholder="예: Hide on bush#KR1"></label>
-            <label class="tier-field">티어<select name="tier" class="sel-tier"></select></label>
-            <div class="pos-checks"></div>
-            <label>메모<input name="memo" maxlength="40"></label>
+            <label class="field">이름<input name="name" maxlength="20" required></label>
+            <label class="field">인게임 닉네임<input name="nick" maxlength="32" placeholder="예: Hide on bush#KR1"></label>
+            <label class="field tier-field">티어<select name="tier" class="sel-tier"></select></label>
+            <div class="field">포지션<div class="pos-checks"></div></div>
+            <label class="field">메모<input name="memo" maxlength="40"></label>
             <button class="btn">선수 등록</button>
           </form>
         </div>
-        <div>
+        <div class="card">
           <h4>여러 명 한번에</h4>
-          <form id="form-bulk">
-            <textarea name="text" id="bulk-text" rows="7"></textarea>
+          <form id="form-bulk" class="form-grid">
+            <textarea name="text" id="bulk-text" rows="8"></textarea>
             <button class="btn">일괄 추가</button>
           </form>
         </div>
       </div>
-    </section>
+    </details>
 
     <!-- 결과 -->
     <section id="result-panel" class="panel" hidden>
-      <h3>🏆 최종 결과</h3>
+      <div class="panel-head"><h3>🏆 최종 결과</h3><button id="btn-copy-result" class="btn small">📋 결과 복사</button></div>
       <pre id="result-text" class="result-text"></pre>
-      <button id="btn-copy-result" class="btn">📋 결과 복사</button>
     </section>
 
-    <section class="panel">
-      <h3>진행 기록</h3>
+    <details class="panel">
+      <summary><h3>진행 기록</h3><span class="hint">눌러서 펼치기</span></summary>
       <ul id="logs" class="logs"></ul>
-    </section>
+    </details>
   </main>
+
+  <!-- ───────── 입장 창: 닉네임 · 역할 · 프로필 ───────── -->
+  <dialog id="dlg-join" class="dlg">
+    <form id="form-join" class="dlg-body">
+      <div class="dlg-head">
+        <span id="join-game" class="chip game"></span>
+        <h2>방에 입장하기</h2>
+        <p id="join-desc" class="hint"></p>
+      </div>
+      <label class="field">닉네임<input name="nickname" maxlength="16" required placeholder="다른 사람에게 보일 이름"></label>
+      <label class="field">참가 역할
+        <select name="role">
+          <option value="player">🎮 선수 — 경매에 나가서 팀에 뽑히는 사람</option>
+          <option value="captain">👑 팀장 — 선수로 뛰면서 직접 입찰</option>
+          <option value="director">🎩 감독 — 뛰지 않고 입찰만</option>
+          <option value="spectator">👀 관전자 — 구경만</option>
+        </select>
+      </label>
+      <p id="role-hint" class="hint"></p>
+
+      <div id="join-player" class="join-section">
+        <h4>선수 프로필 <small id="join-game-short"></small></h4>
+        <label class="field" id="claim-field">진행자가 미리 등록해 둔 내 프로필
+          <select name="claim"></select>
+        </label>
+        <label class="field">인게임 닉네임<input name="nick" maxlength="32" placeholder="예: Hide on bush#KR1"></label>
+        <label class="field tier-field">티어<select name="tier" class="sel-tier"></select></label>
+        <div class="field">포지션 (여러 개 선택 가능)<div class="pos-checks"></div></div>
+        <label class="field">메모 (주력 캐릭터, 한마디 등)<input name="memo" maxlength="40"></label>
+      </div>
+
+      <div id="join-leader" class="join-section">
+        <h4>맡을 팀</h4>
+        <label class="field"><select name="slot"></select></label>
+      </div>
+
+      <div class="dlg-actions">
+        <button class="btn primary big" id="btn-join-submit">입장하기</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ───────── 진행자: 선수 프로필 수정 창 ───────── -->
+  <dialog id="dlg-edit" class="dlg">
+    <form id="form-edit" class="dlg-body">
+      <div class="dlg-head">
+        <h2>✏ 선수 프로필 수정</h2>
+        <p id="edit-desc" class="hint"></p>
+      </div>
+      <label class="field">이름<input name="name" maxlength="20" required></label>
+      <label class="field">인게임 닉네임<input name="nick" maxlength="32"></label>
+      <label class="field tier-field">티어<select name="tier" class="sel-tier"></select></label>
+      <div class="field">포지션<div class="pos-checks"></div></div>
+      <label class="field">메모<input name="memo" maxlength="40"></label>
+      <div class="dlg-actions">
+        <button type="button" class="btn ghost" id="btn-edit-cancel">취소</button>
+        <button class="btn primary">저장</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toast" class="toast" hidden></div>
   <script type="module" src="js/app.js"></script>
