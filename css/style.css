@@ -316,3 +316,5 @@ textarea { resize: vertical; line-height: 1.5; }
 .result-raw { margin-top: 14px; }
 .result-raw summary { justify-content: flex-start; }
 .result-raw .result-text { margin-top: 10px; }
+.result-panel.capturing .rc { animation: none; }
+.result-panel.capturing .no-capture { display: none !important; }

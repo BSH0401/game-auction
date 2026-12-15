@@ -451,6 +451,8 @@ function enterRoom() {
     navigator.clipboard.writeText(`${location.origin}${location.pathname}?room=${code}`);
     toast('링크를 복사했습니다.');
   };
+  $('#btn-save-image').onclick = () => captureResult('save');
+  $('#btn-copy-image').onclick = () => captureResult('copy');
   $('#btn-copy-result').onclick = () => {
     navigator.clipboard.writeText($('#result-text').textContent);
     toast('결과를 복사했습니다.');
@@ -852,12 +854,48 @@ function render() {
   tick();
 }
 
+// 결과 화면을 PNG로 만들기 (필요할 때만 라이브러리를 불러옴)
+let toPngLib = null;
+async function captureResult(mode) {
+  const btns = [$('#btn-save-image'), $('#btn-copy-image')];
+  btns.forEach((b) => { b.disabled = true; });
+  toast('이미지를 만드는 중…');
+  try {
+    toPngLib ??= (await import('https://cdn.jsdelivr.net/npm/html-to-image@1.11.11/+esm')).toBlob;
+    const node = $('#result-panel');
+    node.classList.add('capturing'); // 등장 애니메이션을 꺼서 투명하게 찍히지 않게
+    const blob = await toPngLib(node, {
+      pixelRatio: 2,
+      backgroundColor: getComputedStyle(document.body).backgroundColor || '#0d0f14',
+      filter: (el) => !el.classList?.contains('no-capture'),
+      style: { margin: '0' },
+    });
+    if (mode === 'copy') {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      toast('이미지를 복사했습니다. 디스코드·카톡에 바로 붙여넣으세요.');
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `내전경매-결과-${game.short}-${code}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast('이미지를 저장했습니다.');
+    }
+  } catch (e) {
+    console.error(e);
+    toast(mode === 'copy' ? '이미지 복사에 실패했습니다. “이미지로 저장”을 써 보세요.' : '이미지를 만들지 못했습니다.', true);
+  } finally {
+    $('#result-panel').classList.remove('capturing');
+    btns.forEach((b) => { b.disabled = false; });
+  }
+}
+
 // 경매 결과: 팀별 카드
 function renderResultCards(r, caps) {
   const sold = playersOf(r).filter((p) => p.status === 'sold');
   const top = sold.reduce((m, p) => (!m || p.price > m.price ? p : m), null);
   const total = sold.reduce((s, p) => s + p.price, 0);
-  $('#result-sub').textContent = `${game.name} · 팀 ${caps.length}개 · 낙찰 ${sold.length}명 · 총 ${fmt(total)}`
+  $('#result-sub').textContent = `${new Date().toLocaleDateString('ko-KR')} · ${game.name} · 팀 ${caps.length}개 · 낙찰 ${sold.length}명 · 총 ${fmt(total)}`
     + (top ? ` · 최고가 ${top.name} ${fmt(top.price)}` : '');
   const leaderIcon = isDirector(r) ? '🎩' : '👑';
   const html = caps.map((c, i) => {
