@@ -543,8 +543,8 @@ function onFirstLoad() {
     el.innerHTML = `<option value="">(티어 선택 안 함)</option>${game.tiers.map((t) => `<option>${esc(t)}</option>`).join('')}`;
   });
   $('#bulk-text').placeholder = hasTier
-    ? `한 줄에 한 명: 이름, 인게임닉, 티어, 포지션/포지션, 메모\n예) 홍길동, Faker#KR1, ${game.tiers[3] || game.tiers[0]}, ${game.positions.slice(0, 2).join('/')}, 장인`
-    : `한 줄에 한 명: 이름, 인게임닉, 포지션/포지션, 메모\n예) 홍길동, Hong#1234, ${game.positions[0]}, 장인`;
+    ? `한 줄에 한 명: 이름, 인게임닉, 티어, 경매티어, 포지션/포지션, 메모\n예) 홍길동, Faker#KR1, ${game.tiers[3] || game.tiers[0]}, 1티어, ${game.positions.slice(0, 2).join('/')}, 장인\n\n· 경매티어(1티어~5티어)는 빼도 되고, 어느 칸에 써도 됩니다.`
+    : `한 줄에 한 명: 이름, 인게임닉, 경매티어, 포지션/포지션, 메모\n예) 홍길동, Hong#1234, 1티어, ${game.positions[0]}, 장인\n\n· 경매티어(1티어~5티어)는 빼도 되고, 어느 칸에 써도 됩니다.`;
   document.querySelectorAll('.pos-checks').forEach((el) => {
     el.innerHTML = game.positions.map((p) => `
       <label><input type="checkbox" name="pos" value="${esc(p)}">${esc(p)}</label>`).join('');
@@ -603,12 +603,16 @@ function setupForms() {
     e.preventDefault();
     const lines = e.target.text.value.split('\n').map((l) => l.trim()).filter(Boolean);
     const list = lines.map((l) => {
-      const cols = l.split(',').map((x) => x.trim());
+      let cols = l.split(',').map((x) => x.trim());
+      // "1티어"~"5티어" 칸은 위치와 상관없이 경매 티어로 읽고 나머지 칸에서 뺌
+      let grade = null;
+      const gi = cols.findIndex((x, i) => i > 0 && /^[1-5]\s*티어$/.test(x));
+      if (gi > 0) { grade = Number(cols[gi][0]); cols = cols.filter((_, i) => i !== gi); }
       const [name, nick = ''] = cols;
       const tier = game.tiers.length ? (cols[2] || '') : '';
       const rest = cols.slice(game.tiers.length ? 3 : 2);
       const [pos = '', ...memo] = rest;
-      return { name, nick, tier, positions: pos ? pos.split('/').map((x) => x.trim()).filter(Boolean) : [], memo: memo.join(', ') };
+      return { name, nick, tier, grade, positions: pos ? pos.split('/').map((x) => x.trim()).filter(Boolean) : [], memo: memo.join(', ') };
     }).filter((p) => p.name);
     if (!list.length) return toast('추가할 선수가 없습니다.', true);
     actions.addPlayers(list);
