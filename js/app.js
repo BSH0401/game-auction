@@ -1,0 +1,653 @@
+import { GAMES, DEFAULT_SETTINGS } from './games.js';
+import {
+  now, roomExists, createRoomData, watchRoom, mutateRoom, joinPresence, watchPresence,
+} from './firebase.js';
+
+/* ───────────── 공용 도우미 ───────────── */
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+const fmt = (n) => `${Number(n || 0).toLocaleString()}P`;
+
+const me = {
+  id: localStorage.getItem('auction.clientId') || (() => {
+    const id = uid() + uid();
+    localStorage.setItem('auction.clientId', id);
+    return id;
+  })(),
+  get name() { return localStorage.getItem('auction.name') || ''; },
+  set name(v) { localStorage.setItem('auction.name', v); },
+};
+
+let toastTimer;
+function toast(msg, isError = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = `toast${isError ? ' error' : ''}`;
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 2500);
+}
+
+// 효과음 (첫 클릭 이후에만 재생 가능)
+let audio;
+document.addEventListener('pointerdown', () => { audio ??= new AudioContext(); }, { once: true });
+function beep(freq, dur = 0.15, type = 'sine') {
+  if (!audio) return;
+  const o = audio.createOscillator(); const g = audio.createGain();
+  o.type = type; o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
+  g.gain.setValueAtTime(0.08, audio.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + dur);
+  o.start(); o.stop(audio.currentTime + dur);
+}
+
+/* ───────────── 방 데이터 해석 ───────────── */
+const values = (o) => Object.values(o || {});
+const captainsOf = (r) => values(r.captains).sort((a, b) => a.order - b.order);
+const playersOf = (r) => values(r.players).sort((a, b) => a.order - b.order);
+const rosterOf = (r, cid) => playersOf(r).filter((p) => p.status === 'sold' && p.captainId === cid);
+const slotsOf = (r) => r.settings.teamSize - 1; // 팀장 본인 제외
+const myCaptainOf = (r) => captainsOf(r).find((c) => c.clientId === me.id);
+const isHost = (r) => r?.hostId === me.id;
+const minBidOf = (r) => (r.auction?.bidderId ? r.auction.bid + r.settings.minIncrement : r.settings.minIncrement);
+
+function need(cond, msg) { if (!cond) throw msg; }
+function hostOnly(r) { need(r.hostId === me.id, '진행자만 할 수 있습니다.'); }
+function addLog(r, msg) {
+  r.logs = [...(r.logs || []), { t: now(), msg }].slice(-100);
+}
+
+/* ───────────── 방 변경 동작 (모두 트랜잭션) ───────────── */
+let code = null;
+let room = null;
+
+function mutate(fn, { silent = false } = {}) {
+  return mutateRoom(code, fn).catch((e) => {
+    if (!silent) toast(typeof e === 'string' ? e : (e?.message || '오류가 발생했습니다.'), true);
+  });
+}
+
+function startPlayer(r, p) {
+  need(p && (p.status === 'waiting' || p.status === 'unsold'), '경매할 수 없는 선수입니다.');
+  need(!r.auction, '이미 진행 중인 경매가 있습니다.');
+  p.status = 'current';
+  r.auction = { playerId: p.id, bid: 0, bidderId: null, endsAt: now() + r.settings.bidTime * 1000, paused: false };
+  addLog(r, `▶ ${p.name} 경매 시작`);
+}
+
+function settle(r, force) {
+  const a = r.auction;
+  need(a, '진행 중인 경매가 없습니다.');
+  if (!force) need(!a.paused && now() >= a.endsAt, '아직 시간이 남았습니다.');
+  const p = r.players[a.playerId];
+  const c = a.bidderId && r.captains?.[a.bidderId];
+  if (p && c) {
+    p.status = 'sold'; p.price = a.bid; p.captainId = c.id;
+    c.points -= a.bid;
+    addLog(r, `🔨 ${p.name} → ${c.name} 팀 (${fmt(a.bid)})`);
+  } else if (p) {
+    p.status = 'unsold';
+    addLog(r, `⏭ ${p.name} 유찰`);
+  }
+  r.auction = null;
+  const allFull = captainsOf(r).every((cap) => rosterOf(r, cap.id).length >= slotsOf(r));
+  if (allFull) { r.phase = 'done'; addLog(r, '🏁 모든 팀이 꽉 찼습니다. 경매 종료!'); }
+}
+
+const actions = {
+  claimCaptain: (id) => mutate((r) => {
+    const c = r.captains?.[id];
+    need(c, '없는 팀장입니다.');
+    need(!c.clientId || c.clientId === me.id, '이미 다른 사람이 맡은 팀장입니다.');
+    captainsOf(r).forEach((o) => { if (o.clientId === me.id) { o.clientId = null; o.clientName = null; } });
+    c.clientId = me.id; c.clientName = me.name;
+    addLog(r, `🙋 ${me.name} 님이 ${c.name} 팀장으로 참가`);
+  }),
+  releaseCaptain: (id) => mutate((r) => {
+    const c = r.captains?.[id];
+    need(c && (c.clientId === me.id || isHost(r)), '해제할 수 없습니다.');
+    c.clientId = null; c.clientName = null;
+  }),
+  addCaptain: (name, points) => mutate((r) => {
+    hostOnly(r);
+    const id = uid();
+    const pts = Number.isFinite(points) ? points : r.settings.startPoints;
+    r.captains = r.captains || {};
+    r.captains[id] = { id, name, points: pts, basePoints: pts, order: now() };
+    addLog(r, `👑 팀장 추가: ${name}`);
+  }),
+  removeCaptain: (id) => mutate((r) => {
+    hostOnly(r);
+    need(rosterOf(r, id).length === 0, '선수가 있는 팀장은 삭제할 수 없습니다.');
+    need(r.auction?.bidderId !== id, '현재 최고 입찰자는 삭제할 수 없습니다.');
+    delete r.captains[id];
+  }),
+  editPoints: (id, pts) => mutate((r) => {
+    hostOnly(r);
+    const c = r.captains?.[id]; need(c, '없는 팀장입니다.');
+    const spent = rosterOf(r, id).reduce((s, p) => s + p.price, 0);
+    c.basePoints = pts; c.points = pts - spent;
+    addLog(r, `✏ ${c.name} 팀장 포인트 ${fmt(pts)}로 변경`);
+  }),
+  addPlayers: (list) => mutate((r) => {
+    hostOnly(r);
+    r.players = r.players || {};
+    list.forEach((p, i) => {
+      const id = uid();
+      r.players[id] = { id, ...p, status: 'waiting', order: now() + i };
+    });
+    addLog(r, `➕ 선수 ${list.length}명 추가`);
+  }),
+  removePlayer: (id) => mutate((r) => {
+    hostOnly(r);
+    const p = r.players?.[id];
+    need(p && (p.status === 'waiting' || p.status === 'unsold'), '대기/유찰 선수만 삭제할 수 있습니다.');
+    delete r.players[id];
+  }),
+  saveSettings: (s) => mutate((r) => {
+    hostOnly(r);
+    const old = r.settings.startPoints;
+    r.settings = { ...r.settings, ...s };
+    if (r.phase === 'setup' && old !== s.startPoints) {
+      captainsOf(r).forEach((c) => { if (c.basePoints === old) { c.basePoints = s.startPoints; c.points = s.startPoints; } });
+    }
+    addLog(r, '⚙ 경매 규칙 변경');
+  }),
+  start: () => mutate((r) => {
+    hostOnly(r);
+    need(captainsOf(r).length >= 2, '팀장을 2명 이상 추가하세요.');
+    const waiting = playersOf(r).filter((p) => p.status === 'waiting');
+    need(waiting.length > 0, '선수를 추가하세요.');
+    r.phase = 'auction';
+    addLog(r, '📢 경매 시작!');
+    startPlayer(r, waiting[Math.floor(Math.random() * waiting.length)]);
+  }),
+  next: (playerId) => mutate((r) => {
+    hostOnly(r);
+    need(r.phase === 'auction', '경매 진행 중이 아닙니다.');
+    let p;
+    if (playerId) p = r.players?.[playerId];
+    else {
+      const waiting = playersOf(r).filter((x) => x.status === 'waiting');
+      need(waiting.length, '대기 중인 선수가 없습니다. 유찰 선수를 재경매하거나 경매를 종료하세요.');
+      p = waiting[Math.floor(Math.random() * waiting.length)];
+    }
+    startPlayer(r, p);
+  }),
+  bid: (amount) => mutate((r) => {
+    const c = myCaptainOf(r);
+    const a = r.auction;
+    need(c, '팀장만 입찰할 수 있습니다.');
+    need(a && !a.paused, '지금은 입찰할 수 없습니다.');
+    need(now() < a.endsAt, '시간이 종료되었습니다.');
+    need(a.bidderId !== c.id, '이미 최고 입찰자입니다.');
+    need(rosterOf(r, c.id).length < slotsOf(r), '팀이 이미 꽉 찼습니다.');
+    need(Number.isInteger(amount) && amount >= minBidOf(r), `최소 ${fmt(minBidOf(r))} 이상 입찰해야 합니다.`);
+    need(amount <= c.points, `포인트가 부족합니다. (보유 ${fmt(c.points)})`);
+    a.bid = amount; a.bidderId = c.id;
+    a.endsAt = Math.max(a.endsAt, now() + r.settings.extendTime * 1000);
+    addLog(r, `💰 ${c.name}: ${fmt(amount)}`);
+  }),
+  autoSettle: () => mutate((r) => settle(r, false), { silent: true }),
+  sellNow: () => mutate((r) => { hostOnly(r); need(r.auction?.bidderId, '입찰자가 없습니다.'); settle(r, true); }),
+  pass: () => mutate((r) => {
+    hostOnly(r); need(r.auction, '진행 중인 경매가 없습니다.');
+    r.auction.bidderId = null; settle(r, true);
+  }),
+  pause: () => mutate((r) => {
+    hostOnly(r); const a = r.auction; need(a && !a.paused, '일시정지할 경매가 없습니다.');
+    a.paused = true; a.remaining = Math.max(0, a.endsAt - now());
+    addLog(r, '⏸ 일시정지');
+  }),
+  resume: () => mutate((r) => {
+    hostOnly(r); const a = r.auction; need(a?.paused, '일시정지 상태가 아닙니다.');
+    a.paused = false; a.endsAt = now() + Math.max(a.remaining, 5000); a.remaining = null;
+    addLog(r, '▶ 재개');
+  }),
+  requeue: () => mutate((r) => {
+    hostOnly(r);
+    const unsold = playersOf(r).filter((p) => p.status === 'unsold');
+    need(unsold.length, '유찰된 선수가 없습니다.');
+    unsold.forEach((p) => { p.status = 'waiting'; });
+    addLog(r, `♻ 유찰 선수 ${unsold.length}명 재경매 대기`);
+  }),
+  finish: () => mutate((r) => {
+    hostOnly(r); need(!r.auction, '진행 중인 선수 경매를 먼저 끝내세요.');
+    r.phase = 'done'; addLog(r, '🏁 경매 종료');
+  }),
+  revertSale: (id) => mutate((r) => {
+    hostOnly(r);
+    const p = r.players?.[id]; need(p?.status === 'sold', '낙찰된 선수가 아닙니다.');
+    const c = r.captains?.[p.captainId];
+    if (c) c.points += p.price;
+    addLog(r, `↩ ${p.name} 낙찰 취소 (${fmt(p.price)} 환불)`);
+    p.status = 'waiting'; p.price = null; p.captainId = null;
+    if (r.phase === 'done') r.phase = 'auction';
+  }),
+  reset: () => mutate((r) => {
+    hostOnly(r);
+    playersOf(r).forEach((p) => { p.status = 'waiting'; p.price = null; p.captainId = null; });
+    captainsOf(r).forEach((c) => { c.points = c.basePoints; });
+    r.auction = null; r.phase = 'setup';
+    addLog(r, '⟲ 경매를 처음 상태로 되돌림');
+  }),
+};
+
+/* ───────────── 홈 화면 ───────────── */
+let selectedGame = null;
+
+function renderHome() {
+  const grid = $('#game-grid');
+  grid.innerHTML = Object.values(GAMES).map((g) => `
+    <button class="game-card" data-game="${g.id}" style="--c:${g.color}">
+      <div class="gc-short">${esc(g.short)}</div>
+      <div class="gc-name">${esc(g.name)}</div>
+      <div class="gc-info">${g.teamSize}인 팀 · ${esc(g.positions.join(' / '))}</div>
+    </button>`).join('');
+  grid.onclick = (e) => {
+    const card = e.target.closest('.game-card');
+    if (!card) return;
+    selectedGame = card.dataset.game;
+    grid.querySelectorAll('.game-card').forEach((el) => el.classList.toggle('selected', el === card));
+    const g = GAMES[selectedGame];
+    $('#create-game-label').textContent = `· ${g.name}`;
+    $('#btn-create').disabled = false;
+    $('#btn-create').textContent = `${g.short} 경매방 만들기`;
+    $('#create-name').focus();
+  };
+  $('#create-name').value = me.name;
+  $('#join-name').value = me.name;
+
+  $('#btn-create').onclick = async () => {
+    const name = $('#create-name').value.trim();
+    if (!selectedGame) return toast('게임을 선택하세요.', true);
+    if (!name) return toast('닉네임을 입력하세요.', true);
+    me.name = name;
+    $('#btn-create').disabled = true;
+    try {
+      const newCode = await makeRoom(selectedGame, name);
+      location.search = `?room=${newCode}`;
+    } catch (e) {
+      console.error(e);
+      toast('방을 만들지 못했습니다. (Firebase 연결/권한 확인)', true);
+      $('#btn-create').disabled = false;
+    }
+  };
+
+  $('#btn-join').onclick = async () => {
+    const c = $('#join-code').value.trim().toUpperCase();
+    const name = $('#join-name').value.trim();
+    if (!c) return toast('방 코드를 입력하세요.', true);
+    if (!name) return toast('닉네임을 입력하세요.', true);
+    me.name = name;
+    if (!(await roomExists(c))) return toast('존재하지 않는 방입니다.', true);
+    location.search = `?room=${c}`;
+  };
+}
+
+async function makeRoom(gameId, hostName) {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let newCode;
+  do {
+    newCode = Array.from({ length: 5 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+  } while (await roomExists(newCode));
+  await createRoomData(newCode, {
+    code: newCode,
+    game: gameId,
+    hostId: me.id,
+    hostName,
+    phase: 'setup',
+    createdAt: now(),
+    settings: { ...DEFAULT_SETTINGS, teamSize: GAMES[gameId].teamSize },
+    logs: [{ t: now(), msg: `🏠 ${hostName} 님이 ${GAMES[gameId].name} 경매방을 만들었습니다.` }],
+  });
+  return newCode;
+}
+
+/* ───────────── 경매 방 화면 ───────────── */
+let game = null;
+let lastBidKey = '';
+let lastSettingsJson = '';
+
+function enterRoom() {
+  $('#view-home').hidden = true;
+  $('#view-room').hidden = false;
+  $('#room-meta').hidden = false;
+  $('#meta-code').textContent = code;
+
+  $('#btn-copy-link').onclick = () => {
+    navigator.clipboard.writeText(`${location.origin}${location.pathname}?room=${code}`);
+    toast('링크를 복사했습니다.');
+  };
+  $('#btn-copy-result').onclick = () => {
+    navigator.clipboard.writeText($('#result-text').textContent);
+    toast('결과를 복사했습니다.');
+  };
+
+  document.querySelectorAll('[data-host]').forEach((btn) => {
+    btn.onclick = () => {
+      const a = btn.dataset.host;
+      if (a === 'reset' && !confirm('모든 낙찰을 취소하고 준비 단계로 돌아갈까요?')) return;
+      if (a === 'finish' && !confirm('경매를 종료할까요?')) return;
+      actions[a]();
+    };
+  });
+
+  $('#btn-bid').onclick = () => actions.bid(parseInt($('#bid-amount').value, 10));
+  $('#bid-amount').onkeydown = (e) => { if (e.key === 'Enter') $('#btn-bid').click(); };
+  $('#quick-bids').onclick = (e) => {
+    const b = e.target.closest('[data-amount]');
+    if (b) actions.bid(Number(b.dataset.amount));
+  };
+
+  $('#teams').onclick = (e) => {
+    const b = e.target.closest('[data-team-act]');
+    if (!b) return;
+    const id = b.dataset.id;
+    const act = b.dataset.teamAct;
+    if (act === 'points') {
+      const v = prompt('이 팀장의 총 포인트(사용 전 기준)를 입력하세요.', room.captains[id].basePoints);
+      if (v !== null && v !== '' && Number.isFinite(Number(v))) actions.editPoints(id, Number(v));
+    } else if (act === 'removeCaptain') {
+      if (confirm('이 팀장을 삭제할까요?')) actions.removeCaptain(id);
+    } else actions[act](id);
+  };
+
+  document.querySelector('.pool-grid').onclick = (e) => {
+    const b = e.target.closest('[data-pool-act]');
+    if (!b) return;
+    const act = b.dataset.poolAct;
+    if (act === 'removePlayer' && !confirm('이 선수를 삭제할까요?')) return;
+    if (act === 'revertSale' && !confirm('낙찰을 취소하고 포인트를 돌려줄까요?')) return;
+    actions[act](b.dataset.id);
+  };
+
+  setupForms();
+
+  joinPresence(code, me.id, me.name);
+  watchPresence(code, (p) => {
+    const names = values(p).map((x) => x.name);
+    $('#meta-online').textContent = `접속 ${names.length}명`;
+    $('#meta-online').title = names.join(', ');
+  });
+
+  watchRoom(code, (r) => {
+    if (!r) {
+      toast('방이 존재하지 않습니다.', true);
+      setTimeout(() => { location.href = location.pathname; }, 1200);
+      return;
+    }
+    const isFirst = !room;
+    room = r;
+    if (isFirst) onFirstLoad();
+    render();
+  });
+
+  setInterval(tick, 100);
+}
+
+function onFirstLoad() {
+  game = GAMES[room.game] || Object.values(GAMES)[0];
+  document.documentElement.style.setProperty('--accent', game.color);
+  document.title = `${game.short} 내전 경매 · ${code}`;
+  $('#meta-game').textContent = game.name;
+  $('#sel-tier').innerHTML = `<option value="">(티어 없음)</option>${game.tiers.map((t) => `<option>${esc(t)}</option>`).join('')}`;
+  $('#pos-checks').innerHTML = game.positions.map((p) => `
+    <label><input type="checkbox" name="pos" value="${esc(p)}">${esc(p)}</label>`).join('');
+}
+
+function setupForms() {
+  $('#form-settings').onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const s = {};
+    for (const k of ['teamSize', 'startPoints', 'bidTime', 'extendTime', 'minIncrement']) s[k] = Number(f.get(k));
+    if (Object.values(s).some((v) => !Number.isFinite(v) || v < 0) || s.teamSize < 2 || s.minIncrement < 1) {
+      return toast('규칙 값을 확인하세요.', true);
+    }
+    actions.saveSettings(s).then(() => toast('규칙을 저장했습니다.'));
+  };
+  $('#form-captain').onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const name = f.get('name').trim();
+    const pts = f.get('points') === '' ? NaN : Number(f.get('points'));
+    if (!name) return;
+    actions.addCaptain(name, pts);
+    e.target.reset();
+    e.target.name.focus();
+  };
+  $('#form-player').onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const name = f.get('name').trim();
+    if (!name) return;
+    actions.addPlayers([{ name, tier: f.get('tier') || '', positions: f.getAll('pos'), memo: f.get('memo').trim() }]);
+    e.target.reset();
+    e.target.name.focus();
+  };
+  $('#form-bulk').onsubmit = (e) => {
+    e.preventDefault();
+    const lines = e.target.text.value.split('\n').map((l) => l.trim()).filter(Boolean);
+    const list = lines.map((l) => {
+      const [name, tier = '', pos = '', ...memo] = l.split(',').map((x) => x.trim());
+      return { name, tier, positions: pos ? pos.split('/').map((x) => x.trim()).filter(Boolean) : [], memo: memo.join(', ') };
+    }).filter((p) => p.name);
+    if (!list.length) return toast('추가할 선수가 없습니다.', true);
+    actions.addPlayers(list);
+    e.target.reset();
+  };
+}
+
+function playerTags(p) {
+  return [
+    p.tier ? `<span class="tag tier">${esc(p.tier)}</span>` : '',
+    ...(p.positions || []).map((x) => `<span class="tag">${esc(x)}</span>`),
+  ].join('');
+}
+function playerSub(p) {
+  return [p.tier, (p.positions || []).join('/'), p.memo].filter(Boolean).map(esc).join(' · ');
+}
+
+function render() {
+  const r = room;
+  const host = isHost(r);
+  const mine = myCaptainOf(r);
+  const a = r.auction;
+  const caps = captainsOf(r);
+  const players = playersOf(r);
+
+  // 상단 정보
+  $('#meta-me').textContent = `${me.name || '이름 없음'} · ${host ? '진행자' : ''}${host && mine ? ' + ' : ''}${mine ? `${mine.name} 팀장` : ''}${!host && !mine ? '관전자' : ''}`;
+
+  // 단계 표시
+  const phaseText = {
+    setup: '준비 중 — 진행자가 팀장과 선수를 등록하고 있습니다',
+    auction: a ? (a.paused ? '⏸ 일시정지' : '🔴 경매 진행 중') : '다음 선수 대기 중',
+    done: '🏁 경매 종료',
+  }[r.phase];
+  $('#phase-label').textContent = phaseText;
+
+  // 경매 무대
+  const cur = a && r.players?.[a.playerId];
+  $('#stage-player').innerHTML = cur
+    ? `<div class="sp-name">${esc(cur.name)}</div><div class="sp-tags">${playerTags(cur)}</div>
+       ${cur.memo ? `<div class="muted" style="margin-top:6px">${esc(cur.memo)}</div>` : ''}`
+    : `<div class="muted">${r.phase === 'done' ? '모든 경매가 끝났습니다.' : '경매 중인 선수가 없습니다.'}</div>`;
+  $('#stage-bid').textContent = a ? fmt(a.bid) : '-';
+  const bidder = a?.bidderId && r.captains?.[a.bidderId];
+  $('#stage-bidder').textContent = a ? (bidder ? `최고 입찰: ${bidder.name}` : '아직 입찰 없음') : '';
+
+  // 새 입찰 효과음
+  const bidKey = a ? `${a.playerId}:${a.bid}` : '';
+  if (bidKey !== lastBidKey && a?.bid) beep(880);
+  if (lastBidKey && !a) beep(330, 0.4, 'triangle');
+  lastBidKey = bidKey;
+
+  // 입찰 패널 (팀장만)
+  const canBid = !!(mine && r.phase === 'auction');
+  $('#bid-controls').hidden = !canBid;
+  if (canBid) {
+    const roster = rosterOf(r, mine.id).length;
+    $('#my-team-line').innerHTML = `내 팀 <b>${esc(mine.name)}</b> · 잔여 <b>${fmt(mine.points)}</b> · 선수 ${roster}/${slotsOf(r)}`;
+    const base = minBidOf(r);
+    const inc = r.settings.minIncrement;
+    const amounts = [...new Set([base, (a?.bid || 0) + inc * 5, (a?.bid || 0) + inc * 10, (a?.bid || 0) + inc * 20])]
+      .filter((x) => x >= base && x <= mine.points);
+    $('#quick-bids').innerHTML = a
+      ? amounts.map((x) => `<button class="btn" data-amount="${x}">${fmt(x)}</button>`).join('')
+        + `<button class="btn" data-amount="${mine.points}">올인 ${fmt(mine.points)}</button>`
+      : '';
+    $('#bid-amount').placeholder = a ? `최소 ${fmt(base)}` : '입찰 대기';
+  }
+
+  // 진행자 버튼
+  $('#host-controls').hidden = !host;
+  if (host) {
+    const unsold = players.filter((p) => p.status === 'unsold').length;
+    const show = {
+      start: r.phase === 'setup',
+      next: r.phase === 'auction' && !a,
+      pause: !!a && !a.paused,
+      resume: !!a?.paused,
+      sellNow: !!a?.bidderId,
+      pass: !!a,
+      requeue: r.phase === 'auction' && !a && unsold > 0,
+      finish: r.phase === 'auction' && !a,
+      reset: r.phase !== 'setup',
+    };
+    document.querySelectorAll('[data-host]').forEach((b) => { b.hidden = !show[b.dataset.host]; });
+  }
+
+  // 팀 현황
+  $('#teams').innerHTML = caps.length ? caps.map((c) => {
+    const roster = rosterOf(r, c.id);
+    const empty = Math.max(0, slotsOf(r) - roster.length);
+    const btns = [];
+    if (!c.clientId && !mine) btns.push(`<button class="btn small" data-team-act="claimCaptain" data-id="${c.id}">이 팀장으로 참가</button>`);
+    if (c.clientId === me.id) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">나가기</button>`);
+    else if (host && c.clientId) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">해제</button>`);
+    if (host) btns.push(`<button class="btn small ghost" data-team-act="points" data-id="${c.id}">포인트</button>`);
+    if (host && r.phase === 'setup') btns.push(`<button class="btn small ghost danger" data-team-act="removeCaptain" data-id="${c.id}">삭제</button>`);
+    return `
+      <div class="team ${c.clientId === me.id ? 'mine' : ''} ${a?.bidderId === c.id ? 'leading' : ''}">
+        <div class="team-head">
+          <div><div class="team-name">👑 ${esc(c.name)}</div>
+            <div class="team-sub">${c.clientId ? `접속: ${esc(c.clientName)}` : '아직 아무도 참가하지 않음'}</div></div>
+          <div class="team-points">${fmt(c.points)}</div>
+        </div>
+        <div class="roster">
+          ${roster.map((p) => `<span class="slot">${esc(p.name)}<span class="price">${fmt(p.price)}</span></span>`).join('')}
+          ${'<span class="slot empty">빈 자리</span>'.repeat(empty)}
+        </div>
+        ${btns.length ? `<div class="btn-row">${btns.join('')}</div>` : ''}
+      </div>`;
+  }).join('') : '<div class="muted">아직 팀장이 없습니다.</div>';
+
+  // 선수 목록
+  const canStartOne = host && r.phase === 'auction' && !a;
+  const item = (p, extra = '') => `
+    <li class="${p.status === 'current' ? 'current' : ''}">
+      <div class="p-info"><span>${esc(p.name)}</span><span class="p-sub">${playerSub(p)}${extra}</span></div>
+      <div class="p-actions">${poolButtons(p, host, canStartOne, r)}</div>
+    </li>`;
+  const by = (st) => players.filter((p) => (Array.isArray(st) ? st.includes(p.status) : p.status === st));
+  const waiting = by(['current', 'waiting']);
+  const unsold = by('unsold');
+  const sold = by('sold');
+  $('#pool-waiting').innerHTML = waiting.map((p) => item(p)).join('') || '<li class="muted">없음</li>';
+  $('#pool-unsold').innerHTML = unsold.map((p) => item(p)).join('') || '<li class="muted">없음</li>';
+  $('#pool-sold').innerHTML = sold.map((p) => item(p, ` → ${esc(r.captains?.[p.captainId]?.name || '?')} · ${fmt(p.price)}`)).join('') || '<li class="muted">없음</li>';
+  $('#cnt-waiting').textContent = waiting.length;
+  $('#cnt-unsold').textContent = unsold.length;
+  $('#cnt-sold').textContent = sold.length;
+
+  // 진행자 설정 패널
+  $('#setup-panel').hidden = !host;
+  const sJson = JSON.stringify(r.settings);
+  if (host && sJson !== lastSettingsJson) {
+    lastSettingsJson = sJson;
+    const form = $('#form-settings');
+    for (const [k, v] of Object.entries(r.settings)) if (form[k]) form[k].value = v;
+  }
+
+  // 결과
+  $('#result-panel').hidden = r.phase !== 'done';
+  if (r.phase === 'done') {
+    $('#result-text').textContent = [`[${game.name} 내전 경매 결과]`, ...caps.map((c) => [
+      `\n■ ${c.name} 팀 (잔여 ${fmt(c.points)})`,
+      ...rosterOf(r, c.id).map((p) => ` - ${p.name}${playerSub(p) ? ` (${[p.tier, (p.positions || []).join('/')].filter(Boolean).join(', ')})` : ''} : ${fmt(p.price)}`),
+    ].join('\n'))].join('\n');
+  }
+
+  // 로그
+  $('#logs').innerHTML = [...(r.logs || [])].reverse().map((l) => {
+    const t = new Date(l.t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return `<li><time>${t}</time>${esc(l.msg)}</li>`;
+  }).join('');
+
+  tick();
+}
+
+function poolButtons(p, host, canStartOne, r) {
+  if (!host) return '';
+  const b = [];
+  if (canStartOne && (p.status === 'waiting' || p.status === 'unsold')) {
+    b.push(`<button class="btn small" data-pool-act="next" data-id="${p.id}">경매</button>`);
+  }
+  if (p.status === 'waiting' || p.status === 'unsold') {
+    b.push(`<button class="btn small ghost danger" data-pool-act="removePlayer" data-id="${p.id}">✕</button>`);
+  }
+  if (p.status === 'sold' && !r.auction) {
+    b.push(`<button class="btn small ghost" data-pool-act="revertSale" data-id="${p.id}">낙찰취소</button>`);
+  }
+  return b.join('');
+}
+
+/* 타이머: 화면 갱신 + 시간이 끝나면 낙찰/유찰 처리 */
+let settleKey = '';
+let lastSecond = null;
+function tick() {
+  if (!room) return;
+  const a = room.auction;
+  const text = $('#timer-text');
+  const fill = $('#timer-fill');
+  if (!a) {
+    text.textContent = '--'; text.classList.remove('danger'); fill.style.width = '0';
+    $('#btn-bid').disabled = true;
+    return;
+  }
+  const left = a.paused ? a.remaining : Math.max(0, a.endsAt - now());
+  const sec = Math.ceil(left / 1000);
+  text.textContent = a.paused ? `⏸ ${sec}s` : `${sec}s`;
+  text.classList.toggle('danger', sec <= 5);
+  fill.style.width = `${Math.min(100, (left / (room.settings.bidTime * 1000)) * 100)}%`;
+  $('#btn-bid').disabled = a.paused || left <= 0;
+  if (!a.paused && sec <= 5 && sec > 0 && sec !== lastSecond) beep(600, 0.05, 'square');
+  lastSecond = sec;
+
+  // 시간이 지나면 낙찰 처리. 진행자가 먼저 시도하고, 진행자가 없으면 다른 사람이 대신 처리.
+  if (!a.paused && left <= 0) {
+    const grace = isHost(room) ? 300 : 2000;
+    const key = `${a.playerId}:${a.endsAt}`;
+    if (now() - a.endsAt >= grace && settleKey !== key) {
+      settleKey = key;
+      actions.autoSettle();
+    }
+  }
+}
+
+/* ───────────── 시작 ───────────── */
+const params = new URLSearchParams(location.search);
+code = (params.get('room') || '').toUpperCase() || null;
+renderHome();
+if (code) {
+  if (!me.name) {
+    $('#join-code').value = code;
+    $('#join-name').focus();
+    toast('닉네임을 입력하고 입장하세요.');
+  } else {
+    enterRoom();
+  }
+}
