@@ -392,7 +392,12 @@ function onFirstLoad() {
   document.documentElement.style.setProperty('--accent', game.color);
   document.title = `${game.short} 내전 경매 · ${code}`;
   $('#meta-game').textContent = game.name;
-  $('#sel-tier').innerHTML = `<option value="">(티어 없음)</option>${game.tiers.map((t) => `<option>${esc(t)}</option>`).join('')}`;
+  const hasTier = game.tiers.length > 0;
+  $('#tier-field').hidden = !hasTier;
+  $('#sel-tier').innerHTML = `<option value="">(티어 선택 안 함)</option>${game.tiers.map((t) => `<option>${esc(t)}</option>`).join('')}`;
+  $('#bulk-text').placeholder = hasTier
+    ? `한 줄에 한 명: 이름, 인게임닉, 티어, 포지션/포지션, 메모\n예) 홍길동, Faker#KR1, ${game.tiers[3] || game.tiers[0]}, ${game.positions.slice(0, 2).join('/')}, 장인`
+    : `한 줄에 한 명: 이름, 인게임닉, 포지션/포지션, 메모\n예) 홍길동, Hong#1234, ${game.positions[0]}, 장인`;
   $('#pos-checks').innerHTML = game.positions.map((p) => `
     <label><input type="checkbox" name="pos" value="${esc(p)}">${esc(p)}</label>`).join('');
 }
@@ -423,7 +428,13 @@ function setupForms() {
     const f = new FormData(e.target);
     const name = f.get('name').trim();
     if (!name) return;
-    actions.addPlayers([{ name, tier: f.get('tier') || '', positions: f.getAll('pos'), memo: f.get('memo').trim() }]);
+    actions.addPlayers([{
+      name,
+      nick: f.get('nick').trim(),
+      tier: game.tiers.length ? (f.get('tier') || '') : '',
+      positions: f.getAll('pos'),
+      memo: f.get('memo').trim(),
+    }]);
     e.target.reset();
     e.target.name.focus();
   };
@@ -431,8 +442,12 @@ function setupForms() {
     e.preventDefault();
     const lines = e.target.text.value.split('\n').map((l) => l.trim()).filter(Boolean);
     const list = lines.map((l) => {
-      const [name, tier = '', pos = '', ...memo] = l.split(',').map((x) => x.trim());
-      return { name, tier, positions: pos ? pos.split('/').map((x) => x.trim()).filter(Boolean) : [], memo: memo.join(', ') };
+      const cols = l.split(',').map((x) => x.trim());
+      const [name, nick = ''] = cols;
+      const tier = game.tiers.length ? (cols[2] || '') : '';
+      const rest = cols.slice(game.tiers.length ? 3 : 2);
+      const [pos = '', ...memo] = rest;
+      return { name, nick, tier, positions: pos ? pos.split('/').map((x) => x.trim()).filter(Boolean) : [], memo: memo.join(', ') };
     }).filter((p) => p.name);
     if (!list.length) return toast('추가할 선수가 없습니다.', true);
     actions.addPlayers(list);
@@ -472,7 +487,9 @@ function render() {
   // 경매 무대
   const cur = a && r.players?.[a.playerId];
   $('#stage-player').innerHTML = cur
-    ? `<div class="sp-name">${esc(cur.name)}</div><div class="sp-tags">${playerTags(cur)}</div>
+    ? `<div class="sp-name">${esc(cur.name)}</div>
+       ${cur.nick ? `<div class="sp-nick">🎮 ${esc(cur.nick)}</div>` : ''}
+       <div class="sp-tags">${playerTags(cur)}</div>
        ${cur.memo ? `<div class="muted" style="margin-top:6px">${esc(cur.memo)}</div>` : ''}`
     : `<div class="muted">${r.phase === 'done' ? '모든 경매가 끝났습니다.' : '경매 중인 선수가 없습니다.'}</div>`;
   $('#stage-bid').textContent = a ? fmt(a.bid) : '-';
@@ -538,7 +555,7 @@ function render() {
           <div class="team-points">${fmt(c.points)}</div>
         </div>
         <div class="roster">
-          ${roster.map((p) => `<span class="slot">${esc(p.name)}<span class="price">${fmt(p.price)}</span></span>`).join('')}
+          ${roster.map((p) => `<span class="slot" title="${esc(p.nick)}">${esc(p.name)}<span class="price">${fmt(p.price)}</span></span>`).join('')}
           ${'<span class="slot empty">빈 자리</span>'.repeat(empty)}
         </div>
         ${btns.length ? `<div class="btn-row">${btns.join('')}</div>` : ''}
@@ -549,7 +566,7 @@ function render() {
   const canStartOne = host && r.phase === 'auction' && !a;
   const item = (p, extra = '') => `
     <li class="${p.status === 'current' ? 'current' : ''}">
-      <div class="p-info"><span>${esc(p.name)}</span><span class="p-sub">${playerSub(p)}${extra}</span></div>
+      <div class="p-info"><span>${esc(p.name)}${p.nick ? ` <span class="p-nick">${esc(p.nick)}</span>` : ''}</span><span class="p-sub">${playerSub(p)}${extra}</span></div>
       <div class="p-actions">${poolButtons(p, host, canStartOne, r)}</div>
     </li>`;
   const by = (st) => players.filter((p) => (Array.isArray(st) ? st.includes(p.status) : p.status === st));
@@ -577,7 +594,7 @@ function render() {
   if (r.phase === 'done') {
     $('#result-text').textContent = [`[${game.name} 내전 경매 결과]`, ...caps.map((c) => [
       `\n■ ${c.name} 팀 (잔여 ${fmt(c.points)})`,
-      ...rosterOf(r, c.id).map((p) => ` - ${p.name}${playerSub(p) ? ` (${[p.tier, (p.positions || []).join('/')].filter(Boolean).join(', ')})` : ''} : ${fmt(p.price)}`),
+      ...rosterOf(r, c.id).map((p) => ` - ${p.name}${p.nick ? ` [${p.nick}]` : ''}${playerSub(p) ? ` (${[p.tier, (p.positions || []).join('/')].filter(Boolean).join(', ')})` : ''} : ${fmt(p.price)}`),
     ].join('\n'))].join('\n');
   }
 

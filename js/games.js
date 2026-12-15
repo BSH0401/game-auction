@@ -34,7 +34,7 @@ export const GAMES = {
     color: '#9b1c1c',
     teamSize: 4,
     positions: ['생존자', '살인마'],
-    tiers: ['재', '브론즈', '실버', '골드', '무지개'],
+    tiers: [], // 데바데는 티어 없음 (빈 배열이면 티어 선택칸이 숨겨짐)
   },
 };
 

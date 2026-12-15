@@ -139,7 +139,8 @@
           <h4>선수 추가</h4>
           <form id="form-player" class="form-grid">
             <label>이름<input name="name" maxlength="20" required></label>
-            <label>티어<select name="tier" id="sel-tier"></select></label>
+            <label>인게임 닉네임<input name="nick" maxlength="32" placeholder="예: Hide on bush#KR1"></label>
+            <label id="tier-field">티어<select name="tier" id="sel-tier"></select></label>
             <div class="pos-checks" id="pos-checks"></div>
             <label>메모<input name="memo" maxlength="40"></label>
             <button class="btn">선수 추가</button>
@@ -148,7 +149,7 @@
         <div>
           <h4>여러 명 한번에</h4>
           <form id="form-bulk">
-            <textarea name="text" rows="7" placeholder="한 줄에 한 명: 이름, 티어, 포지션/포지션, 메모&#10;예) 홍길동, 골드, 미드/탑, 장인"></textarea>
+            <textarea name="text" id="bulk-text" rows="7"></textarea>
             <button class="btn">일괄 추가</button>
           </form>
         </div>
