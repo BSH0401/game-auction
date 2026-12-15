@@ -832,8 +832,11 @@ function render() {
   }
 
   // 결과
+  const wasHidden = $('#result-panel').hidden;
   $('#result-panel').hidden = r.phase !== 'done';
   if (r.phase === 'done') {
+    renderResultCards(r, caps);
+    if (wasHidden) $('#result-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     $('#result-text').textContent = [`[${game.name} 내전 경매 결과]`, ...caps.map((c) => [
       `\n■ ${c.name} 팀 (잔여 ${fmt(c.points)})`,
       ...rosterOf(r, c.id).map((p) => ` - ${p.name}${p.nick ? ` [${p.nick}]` : ''}${playerSub(p) ? ` (${[p.tier, (p.positions || []).join('/')].filter(Boolean).join(', ')})` : ''} : ${fmt(p.price)}`),
@@ -848,6 +851,49 @@ function render() {
 
   tick();
 }
+
+// 경매 결과: 팀별 카드
+function renderResultCards(r, caps) {
+  const sold = playersOf(r).filter((p) => p.status === 'sold');
+  const top = sold.reduce((m, p) => (!m || p.price > m.price ? p : m), null);
+  const total = sold.reduce((s, p) => s + p.price, 0);
+  $('#result-sub').textContent = `${game.name} · 팀 ${caps.length}개 · 낙찰 ${sold.length}명 · 총 ${fmt(total)}`
+    + (top ? ` · 최고가 ${top.name} ${fmt(top.price)}` : '');
+  const leaderIcon = isDirector(r) ? '🎩' : '👑';
+  const html = caps.map((c, i) => {
+    const roster = rosterOf(r, c.id).sort((x, y) => (x.grade || 9) - (y.grade || 9) || y.price - x.price);
+    const spent = roster.reduce((s, p) => s + p.price, 0);
+    const members = isDirector(r) ? roster.length : roster.length + 1;
+    return `
+      <article class="rc" style="--i:${i}">
+        <header class="rc-head">
+          <div class="rc-no">TEAM ${i + 1}</div>
+          <h3>${leaderIcon} ${esc(c.name)} 팀</h3>
+          <div class="rc-leader">${R(r)} ${esc(c.clientName || c.name)}</div>
+        </header>
+        <div class="rc-stats">
+          <div><small>사용</small><b>${fmt(spent)}</b></div>
+          <div><small>잔여</small><b>${fmt(c.points)}</b></div>
+          <div><small>인원</small><b>${members}명</b></div>
+        </div>
+        <ul class="rc-list">
+          ${isDirector(r) ? '' : `<li class="rc-captain"><span class="rc-badge">팀장</span><div class="rc-p"><b>${esc(c.name)}</b></div></li>`}
+          ${roster.map((p) => `
+            <li class="${p === top ? 'rc-top' : ''}">
+              ${p.grade ? `<span class="tag grade g${p.grade}">${p.grade}티어</span>` : '<span class="rc-badge">-</span>'}
+              <div class="rc-p">
+                <b>${esc(p.name)}</b>${p.nick ? `<span class="rc-nick">${esc(p.nick)}</span>` : ''}
+                <span class="rc-meta">${[p.tier, (p.positions || []).join('/')].filter(Boolean).map(esc).join(' · ')}</span>
+              </div>
+              <span class="rc-price">${p === top ? '💎 ' : ''}${fmt(p.price)}</span>
+            </li>`).join('') || '<li class="rc-empty">낙찰된 선수 없음</li>'}
+        </ul>
+      </article>`;
+  }).join('');
+  // 내용이 바뀔 때만 다시 그림 (등장 애니메이션이 매번 다시 재생되지 않게)
+  if (html !== lastResultHtml) { lastResultHtml = html; $('#result-cards').innerHTML = html; }
+}
+let lastResultHtml = '';
 
 // 내 선수 프로필 칸
 let lastProfileKey = null;

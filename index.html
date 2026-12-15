@@ -60,6 +60,19 @@
 
   <!-- ───────── 경매 방 ───────── -->
   <main id="view-room" class="container" hidden>
+    <!-- 결과 (경매가 끝나면 맨 위에 표시) -->
+    <section id="result-panel" class="panel result-panel" hidden>
+      <div class="panel-head">
+        <div><h2 class="result-title">🏆 경매 결과</h2><p id="result-sub" class="hint"></p></div>
+        <button id="btn-copy-result" class="btn">📋 결과 텍스트 복사</button>
+      </div>
+      <div id="result-cards" class="result-cards"></div>
+      <details class="result-raw">
+        <summary><span class="hint">텍스트로 보기</span></summary>
+        <pre id="result-text" class="result-text"></pre>
+      </details>
+    </section>
+
     <div class="room-grid">
       <!-- 경매 무대 -->
       <section class="panel stage">
@@ -197,11 +210,6 @@
       </div>
     </details>
 
-    <!-- 결과 -->
-    <section id="result-panel" class="panel" hidden>
-      <div class="panel-head"><h3>🏆 최종 결과</h3><button id="btn-copy-result" class="btn small">📋 결과 복사</button></div>
-      <pre id="result-text" class="result-text"></pre>
-    </section>
 
     <details class="panel">
       <summary><h3>진행 기록</h3><span class="hint">눌러서 펼치기</span></summary>
