@@ -47,7 +47,10 @@ const values = (o) => Object.values(o || {});
 const captainsOf = (r) => values(r.captains).sort((a, b) => a.order - b.order);
 const playersOf = (r) => values(r.players).sort((a, b) => a.order - b.order);
 const rosterOf = (r, cid) => playersOf(r).filter((p) => p.status === 'sold' && p.captainId === cid);
-const slotsOf = (r) => r.settings.teamSize - 1; // 팀장 본인 제외
+const isDirector = (r) => r.settings.mode === 'director';
+// 경매로 채울 자리 수: 팀장 경매는 팀장 본인이 한 자리를 차지, 감독 경매는 전원 경매
+const slotsOf = (r) => (isDirector(r) ? r.settings.teamSize : r.settings.teamSize - 1);
+const R = (r) => (isDirector(r) ? '감독' : '팀장'); // 화면에 쓸 호칭
 const myCaptainOf = (r) => captainsOf(r).find((c) => c.clientId === me.id);
 const isHost = (r) => r?.hostId === me.id;
 const minBidOf = (r) => (r.auction?.bidderId ? r.auction.bid + r.settings.minIncrement : r.settings.minIncrement);
@@ -100,11 +103,11 @@ function settle(r, force) {
 const actions = {
   claimCaptain: (id) => mutate((r) => {
     const c = r.captains?.[id];
-    need(c, '없는 팀장입니다.');
-    need(!c.clientId || c.clientId === me.id, '이미 다른 사람이 맡은 팀장입니다.');
+    need(c, `없는 ${R(r)}입니다.`);
+    need(!c.clientId || c.clientId === me.id, `이미 다른 사람이 맡은 ${R(r)}입니다.`);
     captainsOf(r).forEach((o) => { if (o.clientId === me.id) { o.clientId = null; o.clientName = null; } });
     c.clientId = me.id; c.clientName = me.name;
-    addLog(r, `🙋 ${me.name} 님이 ${c.name} 팀장으로 참가`);
+    addLog(r, `🙋 ${me.name} 님이 ${c.name} ${R(r)}(으)로 참가`);
   }),
   releaseCaptain: (id) => mutate((r) => {
     const c = r.captains?.[id];
@@ -117,23 +120,23 @@ const actions = {
     const pts = Number.isFinite(points) ? points : r.settings.startPoints;
     r.captains = r.captains || {};
     r.captains[id] = { id, name, points: pts, basePoints: pts, order: now() };
-    addLog(r, `👑 팀장 추가: ${name}`);
+    addLog(r, `${isDirector(r) ? '🎩' : '👑'} ${R(r)} 추가: ${name}`);
   }),
   removeCaptain: (id) => mutate((r) => {
     hostOnly(r);
-    need(rosterOf(r, id).length === 0, '선수가 있는 팀장은 삭제할 수 없습니다.');
+    need(rosterOf(r, id).length === 0, `선수가 있는 ${R(r)}은 삭제할 수 없습니다.`);
     need(r.auction?.bidderId !== id, '현재 최고 입찰자는 삭제할 수 없습니다.');
     delete r.captains[id];
   }),
   editPoints: (id, pts) => mutate((r) => {
     hostOnly(r);
-    const c = r.captains?.[id]; need(c, '없는 팀장입니다.');
+    const c = r.captains?.[id]; need(c, `없는 ${R(r)}입니다.`);
     const spent = rosterOf(r, id).reduce((s, p) => s + p.price, 0);
     need(Number.isInteger(pts) && pts >= 0, '포인트는 0 이상의 정수로 입력하세요.');
     need(pts >= spent, `이미 ${fmt(spent)}를 썼기 때문에 그보다 적게 설정할 수 없습니다.`);
     need(r.auction?.bidderId !== id || pts - spent >= r.auction.bid, '현재 입찰 금액보다 적게 설정할 수 없습니다.');
     c.basePoints = pts; c.points = pts - spent;
-    addLog(r, `✏ ${c.name} 팀장 포인트 ${fmt(pts)}로 변경`);
+    addLog(r, `✏ ${c.name} ${R(r)} 포인트 ${fmt(pts)}로 변경`);
   }),
   addPlayers: (list) => mutate((r) => {
     hostOnly(r);
@@ -152,6 +155,7 @@ const actions = {
   }),
   saveSettings: (s) => mutate((r) => {
     hostOnly(r);
+    need(r.phase === 'setup' || s.mode === r.settings.mode, '경매 방식은 준비 단계에서만 바꿀 수 있습니다.');
     const old = r.settings.startPoints;
     r.settings = { ...r.settings, ...s };
     if (r.phase === 'setup' && old !== s.startPoints) {
@@ -161,7 +165,7 @@ const actions = {
   }),
   start: () => mutate((r) => {
     hostOnly(r);
-    need(captainsOf(r).length >= 2, '팀장을 2명 이상 추가하세요.');
+    need(captainsOf(r).length >= 2, `${R(r)}을 2명 이상 추가하세요.`);
     const waiting = playersOf(r).filter((p) => p.status === 'waiting');
     need(waiting.length > 0, '선수를 추가하세요.');
     r.phase = 'auction';
@@ -183,7 +187,7 @@ const actions = {
   bid: (amount) => mutate((r) => {
     const c = myCaptainOf(r);
     const a = r.auction;
-    need(c, '팀장만 입찰할 수 있습니다.');
+    need(c, `${R(r)}만 입찰할 수 있습니다.`);
     need(a && !a.paused, '지금은 입찰할 수 없습니다.');
     need(now() < a.endsAt, '시간이 종료되었습니다.');
     need(a.bidderId !== c.id, '이미 최고 입찰자입니다.');
@@ -271,7 +275,7 @@ function renderHome() {
     me.name = name;
     $('#btn-create').disabled = true;
     try {
-      const newCode = await makeRoom(selectedGame, name);
+      const newCode = await makeRoom(selectedGame, name, $('#create-mode').value);
       location.search = `?room=${newCode}`;
     } catch (e) {
       console.error(e);
@@ -291,7 +295,7 @@ function renderHome() {
   };
 }
 
-async function makeRoom(gameId, hostName) {
+async function makeRoom(gameId, hostName, mode = 'captain') {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let newCode;
   do {
@@ -304,7 +308,7 @@ async function makeRoom(gameId, hostName) {
     hostName,
     phase: 'setup',
     createdAt: now(),
-    settings: { ...DEFAULT_SETTINGS, teamSize: GAMES[gameId].teamSize },
+    settings: { ...DEFAULT_SETTINGS, teamSize: GAMES[gameId].teamSize, mode },
     logs: [{ t: now(), msg: `🏠 ${hostName} 님이 ${GAMES[gameId].name} 경매방을 만들었습니다.` }],
   });
   return newCode;
@@ -358,9 +362,9 @@ function enterRoom() {
     if (act === 'savePoints') {
       const v = document.querySelector(`[data-points-input="${id}"]`).value;
       if (v === '') return toast('포인트를 입력하세요.', true);
-      actions.editPoints(id, Number(v)).then((ok) => ok && toast(`${room.captains[id]?.name} 팀장 포인트를 저장했습니다.`));
+      actions.editPoints(id, Number(v)).then((ok) => ok && toast(`${room.captains[id]?.name} ${R(room)} 포인트를 저장했습니다.`));
     } else if (act === 'removeCaptain') {
-      if (confirm('이 팀장을 삭제할까요?')) actions.removeCaptain(id);
+      if (confirm(`이 ${R(room)}을 삭제할까요?`)) actions.removeCaptain(id);
     } else actions[act](id);
   };
 
@@ -421,6 +425,7 @@ function setupForms() {
     if (Object.values(s).some((v) => !Number.isFinite(v) || v < 0) || s.teamSize < 2 || s.minIncrement < 1) {
       return toast('규칙 값을 확인하세요.', true);
     }
+    s.mode = e.target.mode.value === 'director' ? 'director' : 'captain'; // 잠긴(disabled) 선택칸도 값 읽기
     actions.saveSettings(s).then((ok) => ok && toast('규칙을 저장했습니다.'));
   };
   $('#form-captain').onsubmit = (e) => {
@@ -484,11 +489,11 @@ function render() {
   const players = playersOf(r);
 
   // 상단 정보
-  $('#meta-me').textContent = `${me.name || '이름 없음'} · ${host ? '진행자' : ''}${host && mine ? ' + ' : ''}${mine ? `${mine.name} 팀장` : ''}${!host && !mine ? '관전자' : ''}`;
+  $('#meta-me').textContent = `${me.name || '이름 없음'} · ${host ? '진행자' : ''}${host && mine ? ' + ' : ''}${mine ? `${mine.name} ${R(r)}` : ''}${!host && !mine ? '관전자' : ''}`;
 
   // 단계 표시
   const phaseText = {
-    setup: '준비 중 — 진행자가 팀장과 선수를 등록하고 있습니다',
+    setup: `준비 중 — 진행자가 ${R(r)}과 선수를 등록하고 있습니다`,
     auction: a ? (a.paused ? '⏸ 일시정지' : '🔴 경매 진행 중') : '다음 선수 대기 중',
     done: '🏁 경매 종료',
   }[r.phase];
@@ -557,14 +562,14 @@ function render() {
     const roster = rosterOf(r, c.id);
     const empty = Math.max(0, slotsOf(r) - roster.length);
     const btns = [];
-    if (!c.clientId && !mine) btns.push(`<button class="btn small" data-team-act="claimCaptain" data-id="${c.id}">이 팀장으로 참가</button>`);
+    if (!c.clientId && !mine) btns.push(`<button class="btn small" data-team-act="claimCaptain" data-id="${c.id}">이 ${R(r)}(으)로 참가</button>`);
     if (c.clientId === me.id) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">나가기</button>`);
     else if (host && c.clientId) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">해제</button>`);
     if (host && r.phase === 'setup') btns.push(`<button class="btn small ghost danger" data-team-act="removeCaptain" data-id="${c.id}">삭제</button>`);
     return `
       <div class="team ${c.clientId === me.id ? 'mine' : ''} ${a?.bidderId === c.id ? 'leading' : ''}">
         <div class="team-head">
-          <div><div class="team-name">👑 ${esc(c.name)}</div>
+          <div><div class="team-name">${isDirector(r) ? '🎩' : '👑'} ${esc(c.name)}</div>
             <div class="team-sub">${c.clientId ? `접속: ${esc(c.clientName)}` : '아직 아무도 참가하지 않음'} · 시작 ${fmt(c.basePoints)}</div></div>
           <div class="team-points">${fmt(c.points)}</div>
         </div>
@@ -578,7 +583,7 @@ function render() {
         </div>
         ${btns.length ? `<div class="btn-row">${btns.join('')}</div>` : ''}
       </div>`;
-  }).join('') : '<div class="muted">아직 팀장이 없습니다.</div>';
+  }).join('') : `<div class="muted">아직 ${R(r)}이 없습니다.</div>`;
 
   Object.entries(typed).forEach(([id, v]) => {
     const el = document.querySelector(`[data-points-input="${id}"]`);
@@ -603,6 +608,11 @@ function render() {
   $('#cnt-waiting').textContent = waiting.length;
   $('#cnt-unsold').textContent = unsold.length;
   $('#cnt-sold').textContent = sold.length;
+
+  // 경매 방식에 따라 호칭/안내 문구 바꾸기
+  document.querySelectorAll('.role').forEach((el) => { el.textContent = R(r); });
+  $('#teamsize-label').textContent = isDirector(r) ? '팀 인원 (전원 경매)' : '팀 인원 (팀장 포함)';
+  $('#form-settings').mode.disabled = r.phase !== 'setup';
 
   // 진행자 설정 패널
   $('#setup-panel').hidden = !host;

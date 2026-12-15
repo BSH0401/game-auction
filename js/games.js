@@ -39,7 +39,8 @@ export const GAMES = {
 };
 
 export const DEFAULT_SETTINGS = {
-  startPoints: 1000, // 팀장 시작 포인트
+  mode: 'captain',   // 'captain' = 팀장 경매(팀장도 선수), 'director' = 감독 경매(감독은 안 뜀)
+  startPoints: 1000, // 팀장/감독 시작 포인트
   bidTime: 15,       // 선수 1명당 기본 경매 시간(초)
   extendTime: 10,    // 입찰 시 남은 시간이 이보다 적으면 이 시간으로 연장(초)
   minIncrement: 10,  // 최소 입찰 단위
