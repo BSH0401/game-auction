@@ -80,6 +80,7 @@
 
         <div id="bid-controls" class="bid-controls" hidden>
           <div class="my-team-line" id="my-team-line"></div>
+          <div class="bid-blocked" id="bid-blocked" hidden></div>
           <div class="quick-bids" id="quick-bids"></div>
           <div class="bid-input-row">
             <input id="bid-amount" type="number" min="0" step="10" placeholder="입찰 금액">
@@ -137,7 +138,7 @@
 
     <!-- 선수 목록 -->
     <section class="panel">
-      <div class="panel-head"><h3>선수 목록</h3><span class="hint">🙋 = 본인이 접속해서 직접 작성한 프로필</span></div>
+      <div class="panel-head"><h3>선수 목록</h3><span class="hint" id="pool-hint">🙋 = 본인이 접속해서 직접 작성한 프로필</span></div>
       <div class="pool-grid">
         <div class="pool-col"><h4>대기 <span id="cnt-waiting" class="count"></span></h4><ul id="pool-waiting" class="pool"></ul></div>
         <div class="pool-col"><h4>유찰 <span id="cnt-unsold" class="count"></span></h4><ul id="pool-unsold" class="pool"></ul></div>
@@ -161,6 +162,7 @@
             <label class="field">선수당 시간(초)<input name="bidTime" type="number" min="5" max="120"></label>
             <label class="field">입찰 시 연장(초)<input name="extendTime" type="number" min="0" max="60"></label>
             <label class="field">최소 입찰 단위<input name="minIncrement" type="number" min="1"></label>
+            <label class="check wide"><input type="checkbox" name="uniqueGrade"> 같은 경매 티어(1~5티어) 선수는 팀당 한 명만 뽑을 수 있음</label>
             <div class="field end"><button class="btn">규칙 저장</button></div>
           </form>
         </div>
@@ -179,6 +181,7 @@
             <label class="field">이름<input name="name" maxlength="20" required></label>
             <label class="field">인게임 닉네임<input name="nick" maxlength="32" placeholder="예: Hide on bush#KR1"></label>
             <label class="field tier-field">티어<select name="tier" class="sel-tier"></select></label>
+            <label class="field">경매 티어<select name="grade"><option value="">없음</option><option value="1">1티어</option><option value="2">2티어</option><option value="3">3티어</option><option value="4">4티어</option><option value="5">5티어</option></select></label>
             <div class="field">포지션<div class="pos-checks"></div></div>
             <label class="field">메모<input name="memo" maxlength="40"></label>
             <button class="btn">선수 등록</button>
@@ -257,6 +260,7 @@
       <label class="field">이름<input name="name" maxlength="20" required></label>
       <label class="field">인게임 닉네임<input name="nick" maxlength="32"></label>
       <label class="field tier-field">티어<select name="tier" class="sel-tier"></select></label>
+      <label class="field">경매 티어 <small class="hint">(진행자만 정할 수 있음)</small><select name="grade"><option value="">없음</option><option value="1">1티어</option><option value="2">2티어</option><option value="3">3티어</option><option value="4">4티어</option><option value="5">5티어</option></select></label>
       <div class="field">포지션<div class="pos-checks"></div></div>
       <label class="field">메모<input name="memo" maxlength="40"></label>
       <div class="dlg-actions">

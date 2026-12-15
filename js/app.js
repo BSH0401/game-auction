@@ -55,6 +55,11 @@ const R = (r) => (isDirector(r) ? '감독' : '팀장'); // 화면에 쓸 호칭
 const myCaptainOf = (r) => captainsOf(r).find((c) => c.clientId === me.id);
 const myPlayerOf = (r) => playersOf(r).find((p) => p.clientId === me.id);
 const editable = (p) => p.status === 'waiting' || p.status === 'unsold';
+const GRADES = [1, 2, 3, 4, 5];
+const toGrade = (v) => (GRADES.includes(Number(v)) ? Number(v) : null);
+const uniqueGradeOn = (r) => r.settings.uniqueGrade !== false;
+// 이 팀이 이미 같은 경매 티어 선수를 가지고 있으면 그 티어 번호를 돌려줌
+const gradeBlocked = (r, cid, p) => (uniqueGradeOn(r) && p?.grade && rosterOf(r, cid).some((x) => x.grade === p.grade) ? p.grade : 0);
 
 // 선수가 직접 쓴 프로필을 게임 설정에 맞게 정리
 function cleanProfile(r, prof) {
@@ -224,13 +229,21 @@ const actions = {
     }
   }),
   // 진행자는 어떤 선수의 프로필이든 수정 가능 (경매 중인 선수 제외)
-  editPlayer: (id, prof) => mutate((r) => {
+  editPlayer: (id, prof, grade) => mutate((r) => {
     hostOnly(r);
     const p = r.players?.[id];
     need(p, '없는 선수입니다.');
     need(p.status !== 'current', '지금 경매 중인 선수는 수정할 수 없습니다.');
     Object.assign(p, cleanProfile(r, prof));
+    if (p.status !== 'sold') p.grade = toGrade(grade);
     addLog(r, `✏ 진행자가 ${p.name} 선수 프로필을 수정`);
+  }),
+  // 진행자: 선수 경매 티어(1~5) 지정
+  setGrade: (id, grade) => mutate((r) => {
+    hostOnly(r);
+    const p = r.players?.[id];
+    need(p && editable(p), '대기/유찰 중인 선수만 티어를 바꿀 수 있습니다.');
+    p.grade = toGrade(grade);
   }),
   updateSelf: (prof) => mutate((r) => {
     const p = myPlayerOf(r);
@@ -299,6 +312,8 @@ const actions = {
     need(rosterOf(r, c.id).length < slotsOf(r), '팀이 이미 꽉 찼습니다.');
     need(Number.isInteger(amount) && amount >= minBidOf(r), `최소 ${fmt(minBidOf(r))} 이상 입찰해야 합니다.`);
     need(amount <= c.points, `포인트가 부족합니다. (보유 ${fmt(c.points)})`);
+    const g = gradeBlocked(r, c.id, r.players?.[a.playerId]);
+    need(!g, `이미 ${g}티어 선수가 있어서 이 선수에게는 입찰할 수 없습니다.`);
     a.bid = amount; a.bidderId = c.id;
     a.endsAt = Math.max(a.endsAt, now() + r.settings.extendTime * 1000);
     addLog(r, `💰 ${c.name}: ${fmt(amount)}`);
@@ -421,6 +436,7 @@ async function makeRoom(gameId, hostName, mode = 'captain') {
 /* ───────────── 경매 방 화면 ───────────── */
 let game = null;
 let lastBidKey = '';
+let bidBlocked = false;
 let lastShuffleId = null;
 let lastCurrentId = '';
 let lastSettingsJson = '';
@@ -474,6 +490,10 @@ function enterRoom() {
     } else actions[act](id);
   };
 
+  document.querySelector('.pool-grid').onchange = (e) => {
+    const sel = e.target.closest('[data-grade-for]');
+    if (sel) actions.setGrade(sel.dataset.gradeFor, sel.value);
+  };
   document.querySelector('.pool-grid').onclick = (e) => {
     const b = e.target.closest('[data-pool-act]');
     if (!b) return;
@@ -541,6 +561,7 @@ function setupForms() {
       return toast('규칙 값을 확인하세요.', true);
     }
     s.mode = e.target.mode.value === 'director' ? 'director' : 'captain'; // 잠긴(disabled) 선택칸도 값 읽기
+    s.uniqueGrade = e.target.uniqueGrade.checked;
     actions.saveSettings(s).then((ok) => ok && toast('규칙을 저장했습니다.'));
   };
   $('#form-captain').onsubmit = (e) => {
@@ -573,6 +594,7 @@ function setupForms() {
       tier: game.tiers.length ? (f.get('tier') || '') : '',
       positions: f.getAll('pos'),
       memo: f.get('memo').trim(),
+      grade: toGrade(f.get('grade')),
     }]);
     e.target.reset();
     e.target.elements.name.focus();
@@ -594,8 +616,10 @@ function setupForms() {
   };
 }
 
+const gradeTag = (p) => (p.grade ? `<span class="tag grade g${p.grade}">${p.grade}티어</span>` : '');
 function playerTags(p) {
   return [
+    gradeTag(p),
     p.tier ? `<span class="tag tier">${esc(p.tier)}</span>` : '',
     ...(p.positions || []).map((x) => `<span class="tag">${esc(x)}</span>`),
   ].join('');
@@ -616,7 +640,7 @@ function render() {
   const myP = myPlayerOf(r);
   const roles = [host && '진행자', mine && `${mine.name} ${R(r)}`, myP && '선수'].filter(Boolean);
   $('#meta-me').textContent = `${me.name || '이름 없음'} · ${roles.join(' + ') || '관전자'}`;
-  $('#btn-open-join').hidden = !needsJoin(r) || r.phase === 'done';
+  $('#btn-open-join').hidden = !!(myCaptainOf(r) || myPlayerOf(r)) || r.phase === 'done'; // 진행자도 팀장·선수로 참가 가능
 
   // 단계 표시
   const phaseText = {
@@ -673,7 +697,7 @@ function render() {
     return `<div class="o-card ${p.status}" data-pid="${p.id}">
       <div class="o-no">${i + 1}</div>
       <div class="o-name">${esc(p.name)}</div>
-      ${p.tier ? `<div class="o-sub tier">${esc(p.tier)}</div>` : ''}
+      ${p.grade || p.tier ? `<div class="o-sub">${gradeTag(p)} ${p.tier ? `<span class="tier">${esc(p.tier)}</span>` : ''}</div>` : ''}
       <div class="o-state">${state}</div>
     </div>`;
   }).join('');
@@ -698,7 +722,12 @@ function render() {
         + `<button class="btn" data-amount="${mine.points}">올인 ${fmt(mine.points)}</button>`
       : '';
     $('#bid-amount').placeholder = a ? `최소 ${fmt(base)}` : '입찰 대기';
-  }
+    const g = a ? gradeBlocked(r, mine.id, r.players?.[a.playerId]) : 0;
+    bidBlocked = !!g;
+    $('#bid-blocked').hidden = !g;
+    $('#bid-blocked').textContent = g ? `⛔ 우리 팀에 이미 ${g}티어 선수가 있어서 이 선수에게는 입찰할 수 없습니다.` : '';
+    $('#quick-bids').querySelectorAll('button').forEach((b) => { b.disabled = !!g; });
+  } else bidBlocked = false;
 
   // 진행자 버튼
   $('#host-controls').hidden = !host;
@@ -726,6 +755,7 @@ function render() {
     if (el.value !== el.defaultValue) typed[el.dataset.pointsInput] = el.value;
   });
   $('#teams-sub').textContent = `${isDirector(r) ? '🎩 감독' : '👑 팀장'} 경매 · 팀마다 ${slotsOf(r)}명 경매`;
+  const anyGrade = players.some((p) => p.grade);
   $('#teams').innerHTML = caps.length ? caps.map((c) => {
     const roster = rosterOf(r, c.id);
     const empty = Math.max(0, slotsOf(r) - roster.length);
@@ -745,10 +775,11 @@ function render() {
           <button class="btn small" data-team-act="savePoints" data-id="${c.id}">포인트 저장</button>
         </div>` : ''}
         <div class="roster">
-          ${roster.map((p) => `<span class="slot" title="${esc([p.nick, p.tier, (p.positions || []).join('/')].filter(Boolean).join(' · '))}">${esc(p.name)}<span class="price">${fmt(p.price)}</span></span>`).join('')}
+          ${roster.map((p) => `<span class="slot" title="${esc([p.nick, p.tier, (p.positions || []).join('/')].filter(Boolean).join(' · '))}">${p.grade ? `<span class="slot-g g${p.grade}">${p.grade}</span>` : ''}${esc(p.name)}<span class="price">${fmt(p.price)}</span></span>`).join('')}
           ${'<span class="slot empty">빈 자리</span>'.repeat(empty)}
           <span class="roster-count">${roster.length}/${slotsOf(r)}</span>
         </div>
+        ${anyGrade ? `<div class="grade-dots" title="이미 뽑은 경매 티어">${GRADES.map((g) => `<span class="gd g${g} ${roster.some((p) => p.grade === g) ? 'on' : ''}">${g}</span>`).join('')}</div>` : ''}
         ${btns.length ? `<div class="btn-row">${btns.join('')}</div>` : ''}
       </div>`;
   }).join('') : `<div class="empty-box">아직 ${R(r)}이 없습니다.<br><small>들어오는 사람이 ${R(r)} 역할을 고르거나, 진행자가 아래 설정에서 자리를 만들 수 있어요.</small></div>`;
@@ -793,6 +824,7 @@ function render() {
     lastSettingsJson = sJson;
     const form = $('#form-settings');
     for (const [k, v] of Object.entries(r.settings)) if (form[k]) form[k].value = v;
+    form.uniqueGrade.checked = uniqueGradeOn(r);
   }
 
   // 결과
@@ -954,6 +986,8 @@ function openEditDialog(id) {
   editingId = id;
   const form = $('#form-edit');
   fillProfile(form, p);
+  form.elements.grade.value = p.grade || '';
+  form.elements.grade.disabled = p.status === 'sold';
   $('#edit-desc').textContent = p.clientId ? '본인이 접속해서 작성한 프로필입니다. 수정하면 본인 화면에도 바로 반영됩니다.' : '진행자가 등록한 프로필입니다.';
   $('#dlg-edit').showModal();
 }
@@ -961,7 +995,7 @@ function setupEditDialog() {
   $('#btn-edit-cancel').onclick = () => $('#dlg-edit').close();
   $('#form-edit').onsubmit = async (e) => {
     e.preventDefault();
-    const ok = await actions.editPlayer(editingId, readProfile(e.target));
+    const ok = await actions.editPlayer(editingId, readProfile(e.target), e.target.elements.grade.value);
     if (ok) { $('#dlg-edit').close(); toast('프로필을 수정했습니다.'); }
   };
 }
@@ -969,6 +1003,9 @@ function setupEditDialog() {
 function poolButtons(p, host, canStartOne, r) {
   const b = [];
   if (!host) return '';
+  if (editable(p)) {
+    b.push(`<select class="grade-sel ${p.grade ? `g${p.grade}` : ''}" data-grade-for="${p.id}" title="경매 티어">${['', ...GRADES].map((g) => `<option value="${g}" ${(p.grade || '') === g ? 'selected' : ''}>${g ? `${g}티어` : '티어 -'}</option>`).join('')}</select>`);
+  }
   if (p.status !== 'current') {
     b.push(`<button class="btn small ghost" data-pool-act="editPlayer" data-id="${p.id}" title="프로필 수정">✏</button>`);
   }
@@ -1002,7 +1039,7 @@ function tick() {
   text.textContent = a.paused ? `⏸ ${sec}s` : `${sec}s`;
   text.classList.toggle('danger', sec <= 5);
   fill.style.width = `${Math.min(100, (left / (room.settings.bidTime * 1000)) * 100)}%`;
-  $('#btn-bid').disabled = a.paused || left <= 0;
+  $('#btn-bid').disabled = a.paused || left <= 0 || bidBlocked;
   if (!a.paused && sec <= 5 && sec > 0 && sec !== lastSecond) beep(600, 0.05, 'square');
   lastSecond = sec;
 

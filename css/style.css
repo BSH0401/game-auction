@@ -265,3 +265,21 @@ textarea { resize: vertical; line-height: 1.5; }
 .shuffle-overlay.done .shuffle-status { opacity: 1; }
 .shuffle-hint { margin-top: 8px; font-size: 12px; color: var(--muted); }
 
+
+/* 경매 티어 (1~5티어) */
+.tag.grade { color: #111; border: none; font-weight: 800; }
+.g1 { --g: #ffcf4a; } .g2 { --g: #c28bff; } .g3 { --g: #5fb4ff; } .g4 { --g: #5fdc9a; } .g5 { --g: #b8bfcc; }
+.tag.grade { background: var(--g); }
+.grade-sel { width: auto; margin: 0; padding: 4px 6px; font-size: 13px; font-weight: 700; border-radius: 8px; }
+.grade-sel { border-color: var(--g, var(--line)); color: var(--g, var(--text)); }
+.slot-g { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 4px; background: var(--g); color: #111; font-size: 11px; font-weight: 800; margin-right: 5px; }
+.grade-dots { display: flex; gap: 4px; margin-top: 8px; }
+.gd { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; font-size: 12px; font-weight: 800;
+  border: 1px dashed var(--line); color: var(--faint); }
+.gd.on { background: var(--g); border: none; color: #111; }
+.bid-blocked { background: color-mix(in srgb, var(--danger) 18%, var(--panel)); border: 1px solid var(--danger);
+  color: #ffd7d7; border-radius: 10px; padding: 10px 12px; font-weight: 700; font-size: 14px; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--text); cursor: pointer; }
+.check input { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.o-sub .tier { color: var(--accent); }
+.s-sub .tag { font-size: 11px; padding: 0 7px; }

@@ -32,6 +32,7 @@ export function playShuffle(players, { onDeal, onDone } = {}) {
         <div class="s-face s-front">
           <div class="s-no">${i + 1}</div>
           <div class="s-name">${esc(p.name)}</div>
+          ${p.grade ? `<div class="s-sub"><span class="tag grade g${p.grade}">${p.grade}티어</span></div>` : ''}
           ${p.nick ? `<div class="s-sub">${esc(p.nick)}</div>` : ''}
           ${p.tier ? `<div class="s-sub tier">${esc(p.tier)}</div>` : ''}
         </div>
