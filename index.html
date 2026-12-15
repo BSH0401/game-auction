@@ -88,7 +88,8 @@
           <div class="muted small">진행자 메뉴</div>
           <div class="btn-row">
             <button data-host="start" class="btn primary">▶ 경매 시작</button>
-            <button data-host="next" class="btn primary">🎲 다음 선수 (랜덤)</button>
+            <button data-host="next" class="btn primary">▶ 다음 선수</button>
+            <button data-host="shuffle" class="btn">🔀 남은 순서 다시 섞기</button>
             <button data-host="pause" class="btn">⏸ 일시정지</button>
             <button data-host="resume" class="btn">▶ 재개</button>
             <button data-host="sellNow" class="btn">🔨 즉시 낙찰</button>
@@ -106,6 +107,12 @@
         <div id="teams" class="teams"></div>
       </section>
     </div>
+
+    <!-- 경매 순서 -->
+    <section id="order-panel" class="panel" hidden>
+      <h3>경매 순서</h3>
+      <div id="order-strip" class="order-strip"></div>
+    </section>
 
     <!-- 선수 목록 -->
     <section class="panel">

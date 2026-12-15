@@ -136,3 +136,40 @@ label { display: block; font-size: 13px; color: var(--muted); }
 }
 .points-edit { display: flex; gap: 6px; margin-top: 8px; }
 .points-edit input { margin: 0; padding: 5px 8px; width: 120px; }
+
+/* 경매 순서 카드 */
+.order-strip { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 8px; }
+.o-card { flex: 0 0 120px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px; display: flex; flex-direction: column; gap: 3px; transition: opacity .3s; }
+.o-no { align-self: flex-start; font-size: 12px; font-weight: 800; background: var(--bg); color: var(--accent);
+  border-radius: 99px; padding: 1px 8px; }
+.o-name { font-weight: 700; word-break: break-all; }
+.o-sub, .o-state { font-size: 12px; color: var(--muted); }
+.o-sub.tier { color: var(--accent); }
+.o-card.current { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.o-card.current .o-no { background: var(--accent); color: #111; }
+.o-card.sold, .o-card.unsold { opacity: .45; }
+
+/* 순서 추첨 애니메이션 */
+.shuffle-overlay { position: fixed; inset: 0; z-index: 100; background: #000d; display: flex; align-items: center;
+  justify-content: center; cursor: pointer; animation: ov-in .25s ease; transition: opacity .3s; }
+.shuffle-overlay.fade { opacity: 0; }
+@keyframes ov-in { from { opacity: 0; } }
+.shuffle-box { width: min(1000px, 94vw); max-height: 92vh; overflow: auto; text-align: center; padding: 12px; }
+.shuffle-box h2 { color: var(--accent); font-size: 26px; }
+.shuffle-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; margin-top: 18px; perspective: 900px; }
+.s-card { height: 124px; position: relative; will-change: transform; }
+.s-inner { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform .55s ease; }
+.s-card.dealt .s-inner { transform: rotateY(180deg); }
+.s-face { position: absolute; inset: 0; border-radius: 10px; border: 2px solid var(--accent); backface-visibility: hidden;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 8px; }
+.s-back { background: repeating-linear-gradient(45deg, var(--panel-2) 0 10px, var(--panel) 10px 20px);
+  font-size: 38px; font-weight: 800; color: var(--accent); box-shadow: 0 6px 18px #0008; }
+.s-front { background: var(--panel); transform: rotateY(180deg); }
+.s-no { font-size: 13px; font-weight: 800; background: var(--accent); color: #111; border-radius: 99px; padding: 1px 10px; }
+.s-name { font-weight: 700; word-break: break-all; }
+.s-sub { font-size: 12px; color: var(--muted); }
+.s-sub.tier { color: var(--accent); }
+.shuffle-status { margin-top: 18px; font-size: 20px; font-weight: 800; color: var(--accent); opacity: 0; transition: opacity .3s; }
+.shuffle-overlay.done .shuffle-status { opacity: 1; }
+.shuffle-hint { margin-top: 8px; font-size: 12px; color: var(--muted); }

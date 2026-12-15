@@ -1,4 +1,5 @@
 import { GAMES, DEFAULT_SETTINGS } from './games.js';
+import { playShuffle } from './shuffle.js';
 import {
   now, roomExists, createRoomData, watchRoom, mutateRoom, joinPresence, watchPresence,
 } from './firebase.js';
@@ -54,6 +55,21 @@ const R = (r) => (isDirector(r) ? '감독' : '팀장'); // 화면에 쓸 호칭
 const myCaptainOf = (r) => captainsOf(r).find((c) => c.clientId === me.id);
 const isHost = (r) => r?.hostId === me.id;
 const minBidOf = (r) => (r.auction?.bidderId ? r.auction.bid + r.settings.minIncrement : r.settings.minIncrement);
+
+// 경매 순서 (선수 id 배열)
+const shuffled = (arr) => {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i -= 1) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+};
+const queueOf = (r) => (r.queue || []).filter((id) => r.players?.[id]);
+function moveToEnd(r, ids) { r.queue = [...queueOf(r).filter((id) => !ids.includes(id)), ...ids]; }
+function drawOrder(r, ids) {
+  const order = shuffled(ids);
+  r.queue = [...queueOf(r).filter((id) => !ids.includes(id)), ...order];
+  r.shuffle = { id: uid(), at: now(), order };
+  addLog(r, `🎲 경매 순서 추첨: ${order.map((id, i) => `${i + 1}.${r.players[id].name}`).join(' ')}`);
+}
 
 function need(cond, msg) { if (!cond) throw msg; }
 function hostOnly(r) { need(r.hostId === me.id, '진행자만 할 수 있습니다.'); }
@@ -144,6 +160,7 @@ const actions = {
     list.forEach((p, i) => {
       const id = uid();
       r.players[id] = { id, ...p, status: 'waiting', order: now() + i };
+      if (r.queue) r.queue = [...queueOf(r), id]; // 경매 중에 추가하면 순서 맨 뒤로
     });
     addLog(r, `➕ 선수 ${list.length}명 추가`);
   }),
@@ -152,6 +169,7 @@ const actions = {
     const p = r.players?.[id];
     need(p && (p.status === 'waiting' || p.status === 'unsold'), '대기/유찰 선수만 삭제할 수 있습니다.');
     delete r.players[id];
+    if (r.queue) r.queue = queueOf(r);
   }),
   saveSettings: (s) => mutate((r) => {
     hostOnly(r);
@@ -170,7 +188,15 @@ const actions = {
     need(waiting.length > 0, '선수를 추가하세요.');
     r.phase = 'auction';
     addLog(r, '📢 경매 시작!');
-    startPlayer(r, waiting[Math.floor(Math.random() * waiting.length)]);
+    r.queue = [];
+    drawOrder(r, waiting.map((p) => p.id)); // 첫 선수는 애니메이션이 끝난 뒤 진행자 화면에서 자동 시작
+  }),
+  shuffle: () => mutate((r) => {
+    hostOnly(r);
+    need(r.phase === 'auction' && !r.auction, '선수 경매 중에는 섞을 수 없습니다.');
+    const waiting = queueOf(r).filter((id) => r.players[id].status === 'waiting');
+    need(waiting.length > 1, '섞을 대기 선수가 2명 이상 있어야 합니다.');
+    drawOrder(r, waiting);
   }),
   next: (playerId) => mutate((r) => {
     hostOnly(r);
@@ -178,9 +204,11 @@ const actions = {
     let p;
     if (playerId) p = r.players?.[playerId];
     else {
-      const waiting = playersOf(r).filter((x) => x.status === 'waiting');
-      need(waiting.length, '대기 중인 선수가 없습니다. 유찰 선수를 재경매하거나 경매를 종료하세요.');
-      p = waiting[Math.floor(Math.random() * waiting.length)];
+      // 추첨된 순서대로. (순서에 없는 선수가 있으면 그 뒤에 랜덤)
+      const inQueue = queueOf(r).map((id) => r.players[id]).filter((x) => x.status === 'waiting');
+      const rest = playersOf(r).filter((x) => x.status === 'waiting' && !inQueue.includes(x));
+      need(inQueue.length || rest.length, '대기 중인 선수가 없습니다. 유찰 선수를 재경매하거나 경매를 종료하세요.');
+      p = inQueue[0] || rest[Math.floor(Math.random() * rest.length)];
     }
     startPlayer(r, p);
   }),
@@ -219,6 +247,7 @@ const actions = {
     const unsold = playersOf(r).filter((p) => p.status === 'unsold');
     need(unsold.length, '유찰된 선수가 없습니다.');
     unsold.forEach((p) => { p.status = 'waiting'; });
+    moveToEnd(r, unsold.map((p) => p.id)); // 유찰 선수는 순서 맨 뒤로
     addLog(r, `♻ 유찰 선수 ${unsold.length}명 재경매 대기`);
   }),
   finish: () => mutate((r) => {
@@ -232,13 +261,14 @@ const actions = {
     if (c) c.points += p.price;
     addLog(r, `↩ ${p.name} 낙찰 취소 (${fmt(p.price)} 환불)`);
     p.status = 'waiting'; p.price = null; p.captainId = null;
+    moveToEnd(r, [p.id]);
     if (r.phase === 'done') r.phase = 'auction';
   }),
   reset: () => mutate((r) => {
     hostOnly(r);
     playersOf(r).forEach((p) => { p.status = 'waiting'; p.price = null; p.captainId = null; });
     captainsOf(r).forEach((c) => { c.points = c.basePoints; });
-    r.auction = null; r.phase = 'setup';
+    r.auction = null; r.phase = 'setup'; r.queue = null; r.shuffle = null;
     addLog(r, '⟲ 경매를 처음 상태로 되돌림');
   }),
 };
@@ -317,6 +347,8 @@ async function makeRoom(gameId, hostName, mode = 'captain') {
 /* ───────────── 경매 방 화면 ───────────── */
 let game = null;
 let lastBidKey = '';
+let lastShuffleId = null;
+let lastCurrentId = '';
 let lastSettingsJson = '';
 
 function enterRoom() {
@@ -517,6 +549,43 @@ function render() {
   if (lastBidKey && !a) beep(330, 0.4, 'triangle');
   lastBidKey = bidKey;
 
+  // 순서 추첨 애니메이션 (새 추첨이 생기면 모두의 화면에서 재생)
+  if (r.shuffle?.id && r.shuffle.id !== lastShuffleId) {
+    lastShuffleId = r.shuffle.id;
+    if (now() - r.shuffle.at < 15000) {
+      const sid = r.shuffle.id;
+      playShuffle(r.shuffle.order.map((id) => r.players?.[id]).filter(Boolean), {
+        onDeal: (i) => beep(500 + i * 25, 0.06, 'triangle'),
+        onDone: () => {
+          if (isHost(room) && room.phase === 'auction' && !room.auction && room.shuffle?.id === sid) actions.next();
+        },
+      });
+    }
+  }
+
+  // 경매 순서 카드
+  const queue = queueOf(r).map((id) => r.players[id]);
+  $('#order-panel').hidden = !queue.length;
+  $('#order-strip').innerHTML = queue.map((p, i) => {
+    const state = {
+      current: '경매 중',
+      waiting: '대기',
+      unsold: '유찰',
+      sold: `→ ${esc(r.captains?.[p.captainId]?.name || '?')} · ${fmt(p.price)}`,
+    }[p.status] || '';
+    return `<div class="o-card ${p.status}" data-pid="${p.id}">
+      <div class="o-no">${i + 1}</div>
+      <div class="o-name">${esc(p.name)}</div>
+      ${p.tier ? `<div class="o-sub tier">${esc(p.tier)}</div>` : ''}
+      <div class="o-state">${state}</div>
+    </div>`;
+  }).join('');
+  const curId = a?.playerId || '';
+  if (curId && curId !== lastCurrentId) {
+    $(`#order-strip [data-pid="${curId}"]`)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }
+  lastCurrentId = curId;
+
   // 입찰 패널 (팀장만)
   const canBid = !!(mine && r.phase === 'auction');
   $('#bid-controls').hidden = !canBid;
@@ -541,6 +610,7 @@ function render() {
     const show = {
       start: r.phase === 'setup',
       next: r.phase === 'auction' && !a,
+      shuffle: r.phase === 'auction' && !a && players.filter((p) => p.status === 'waiting').length > 1,
       pause: !!a && !a.paused,
       resume: !!a?.paused,
       sellNow: !!a?.bidderId,
@@ -599,7 +669,8 @@ function render() {
       <div class="p-actions">${poolButtons(p, host, canStartOne, r)}</div>
     </li>`;
   const by = (st) => players.filter((p) => (Array.isArray(st) ? st.includes(p.status) : p.status === st));
-  const waiting = by(['current', 'waiting']);
+  const qIndex = Object.fromEntries(queueOf(r).map((id, i) => [id, i]));
+  const waiting = by(['current', 'waiting']).sort((x, y) => (qIndex[x.id] ?? 1e9) - (qIndex[y.id] ?? 1e9));
   const unsold = by('unsold');
   const sold = by('sold');
   $('#pool-waiting').innerHTML = waiting.map((p) => item(p)).join('') || '<li class="muted">없음</li>';
