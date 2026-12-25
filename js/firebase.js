@@ -4,6 +4,8 @@ import {
 } from 'https://www.gstatic.com/firebasejs/12.7.0/firebase-database.js';
 
 import { firebaseConfig } from './config.js';
+import { ROOM_KEEP_DAYS } from './games.js';
+import { sweepRooms } from './cleanup.js';
 
 const app = initializeApp(firebaseConfig);
 const db = getDatabase(app);
@@ -56,6 +58,7 @@ export async function mutateRoom(code, mutator) {
     error = null;
     try {
       mutator(room);
+      room.updatedAt = now(); // 오래된 방을 정리할 때 쓰는 마지막 사용 시각
       return room;
     } catch (e) {
       error = e;
@@ -64,4 +67,41 @@ export async function mutateRoom(code, mutator) {
   }, { applyLocally: false });
   if (error) throw error;
   return res;
+}
+
+// 서버에 연결되어 정확한 서버 시간을 받은 뒤에만 true (내 컴퓨터 시계가 틀려도 멀쩡한 방을 지우지 않게)
+const connected = () => new Promise((ok) => {
+  const off = onValue(ref(db, '.info/connected'), (s) => {
+    if (s.val() !== true) return;
+    ok();
+    setTimeout(() => off(), 0);
+  });
+});
+
+/** 오래 쓰지 않은 방 지우기. 지운 방 코드 목록을 돌려줌 */
+export async function cleanupRooms(exceptCode) {
+  await connected();
+  const val = async (path) => (await get(ref(db, path))).val();
+  return sweepRooms({
+    now,
+    keepMs: ROOM_KEEP_DAYS * 86400000,
+    exceptCode,
+    // 방 내용은 받지 않고 코드 목록만 받음
+    listCodes: async () => {
+      const res = await fetch(`${firebaseConfig.databaseURL}/${ROOT}.json?shallow=true`);
+      if (!res.ok) throw new Error(`방 목록 읽기 실패 (${res.status})`);
+      return Object.keys((await res.json()) || {});
+    },
+    readUpdatedAt: (code) => val(`${ROOT}/${code}/updatedAt`),
+    readRoom: (code) => val(`${ROOT}/${code}`),
+    isOccupied: async (code) => !!(await val(`auction_presence/${code}`)),
+    // 지우는 순간 다시 확인: 그 사이 누가 방을 썼으면 지우지 않음
+    removeIf: async (code, isOld) => {
+      const r = await runTransaction(roomRef(code), (room) => {
+        if (!room) return room;
+        return isOld(room) ? null : undefined;
+      }, { applyLocally: false });
+      return r.committed;
+    },
+  });
 }

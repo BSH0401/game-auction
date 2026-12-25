@@ -1,8 +1,8 @@
-import { GAMES, DEFAULT_SETTINGS } from './games.js';
+import { GAMES, DEFAULT_SETTINGS, ROOM_KEEP_DAYS } from './games.js';
 import { playShuffle } from './shuffle.js';
 import { icon, hydrateIcons, gameArt } from './icons.js';
 import {
-  now, roomExists, createRoomData, watchRoom, mutateRoom, joinPresence, watchPresence, updatePresence,
+  now, roomExists, createRoomData, watchRoom, mutateRoom, joinPresence, watchPresence, updatePresence, cleanupRooms,
 } from './firebase.js';
 
 /* ───────────── 공용 도우미 ───────────── */
@@ -1323,4 +1323,14 @@ hydrateIcons();
 const params = new URLSearchParams(location.search);
 code = (params.get('room') || '').toUpperCase() || null;
 renderHome();
+$('#keep-days').textContent = ROOM_KEEP_DAYS;
 if (code) enterRoom();
+
+// 서버가 없어서, 접속한 사람의 브라우저가 가끔(6시간에 한 번) 오래된 방을 대신 정리
+setTimeout(() => {
+  const last = Number(localStorage.getItem('auction.sweptAt')) || 0;
+  if (Math.abs(Date.now() - last) < 6 * 3600000) return;
+  cleanupRooms(code)
+    .then(() => localStorage.setItem('auction.sweptAt', Date.now()))
+    .catch((e) => console.warn('오래된 방 정리 실패', e)); // 정리에 실패해도 사용에는 지장 없음
+}, 4000);

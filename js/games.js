@@ -47,6 +47,9 @@ export const GAMES = {
   },
 };
 
+// 이 날짜만큼 아무도 쓰지 않은 방은 자동으로 삭제
+export const ROOM_KEEP_DAYS = 7;
+
 export const DEFAULT_SETTINGS = {
   mode: 'captain',   // 'captain' = 팀장 경매(팀장도 선수), 'director' = 감독 경매(감독은 안 뜀)
   startPoints: 1000, // 팀장/감독 시작 포인트
