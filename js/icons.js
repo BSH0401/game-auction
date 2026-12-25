@@ -22,6 +22,8 @@ const PATHS = {
   sliders: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9a2 2 0 100-4 2 2 0 000 4zM9 19a2 2 0 100-4 2 2 0 000 4z',
   ban: 'M12 21a9 9 0 100-18 9 9 0 000 18zM6 6l12 12',
   star: 'M12 3l2.7 5.8 6.3.8-4.6 4.3 1.2 6.2L12 17l-5.6 3.1 1.2-6.2L3 9.6l6.3-.8z',
+  sound: 'M4 9h4l5-5v16l-5-5H4zM16.5 8.5a5 5 0 010 7M19 6a8.500 8.500 0 010 12',
+  mute: 'M4 9h4l5-5v16l-5-5H4zM17 9.500l5 5M22 9.500l-5 5',
   chevron: 'M9 6l6 6-6 6',
 };
 export const icon = (name) => `<svg class="i" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${PATHS[name] || ''}"/></svg>`;

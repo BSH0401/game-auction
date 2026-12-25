@@ -50,7 +50,8 @@ h2 small, h4 small, .field small { color: var(--faint); font-weight: 500; font-s
 .chip.code b { font: 700 20px/1 var(--num); letter-spacing: .08em; }
 .chip.code .i { width: 15px; height: 15px; color: var(--muted); }
 .chip.subtle { background: none; color: var(--muted); padding-inline: 6px; }
-#btn-open-join { margin-left: auto; }
+#btn-sound { margin-left: auto; }
+#btn-sound.off { color: var(--muted); }
 
 /* ───────── 레이아웃 ───────── */
 .container { max-width: 1328px; margin: 0 auto; padding: 24px 24px 72px; display: flex; flex-direction: column; gap: 20px; }
@@ -372,7 +373,6 @@ textarea { display: block; margin: 0; resize: vertical; font-size: 15px; }
   .topbar { position: static; padding: 8px 14px; gap: 6px 14px; }
   .chip { padding-inline: 10px; } .chip-label { display: none; }
   .room-meta { flex-basis: 100%; gap: 6px; }
-  #btn-open-join { margin-left: 0; }
   .container { padding: 14px 14px 56px; gap: 14px; }
   .panel, .result-panel, .home-panels .panel { padding: 18px; }
   .stage { padding: 0; }

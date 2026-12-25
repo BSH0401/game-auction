@@ -54,8 +54,21 @@ function ask({ title, text = '', ok = '확인', danger = false, password = false
 // 효과음 (첫 클릭 이후에만 재생 가능)
 let audio;
 document.addEventListener('pointerdown', () => { audio ??= new AudioContext(); }, { once: true });
+let muted = localStorage.getItem('auction.muted') === '1'; // 이 브라우저에만 저장
+function renderSound() {
+  const b = $('#btn-sound');
+  b.innerHTML = `${icon(muted ? 'mute' : 'sound')}${muted ? '소리 꺼짐' : '소리 켜짐'}`;
+  b.classList.toggle('off', muted);
+  b.title = muted ? '누르면 효과음을 켭니다' : '누르면 효과음을 끕니다';
+}
+function toggleSound() {
+  muted = !muted;
+  localStorage.setItem('auction.muted', muted ? '1' : '0');
+  renderSound();
+  if (!muted) beep(880); // 켰을 때 소리로 확인
+}
 function beep(freq, dur = 0.15, type = 'sine') {
-  if (!audio) return;
+  if (!audio || muted) return;
   const o = audio.createOscillator(); const g = audio.createGain();
   o.type = type; o.frequency.value = freq; o.connect(g); g.connect(audio.destination);
   g.gain.setValueAtTime(0.08, audio.currentTime);
@@ -546,6 +559,8 @@ function enterRoom() {
     navigator.clipboard.writeText(`${location.origin}${location.pathname}?room=${code}`);
     toast('링크를 복사했습니다.');
   };
+  renderSound();
+  $('#btn-sound').onclick = toggleSound;
   $('#btn-save-image').onclick = () => captureResult('save');
   $('#btn-copy-image').onclick = () => captureResult('copy');
   $('#btn-copy-result').onclick = () => {
