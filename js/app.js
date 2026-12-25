@@ -57,7 +57,8 @@ document.addEventListener('pointerdown', () => { audio ??= new AudioContext(); }
 let muted = localStorage.getItem('auction.muted') === '1'; // 이 브라우저에만 저장
 function renderSound() {
   const b = $('#btn-sound');
-  b.innerHTML = `${icon(muted ? 'mute' : 'sound')}${muted ? '소리 꺼짐' : '소리 켜짐'}`;
+  b.innerHTML = `${icon(muted ? 'mute' : 'sound')}<span>${muted ? '소리 꺼짐' : '소리 켜짐'}</span>`;
+  b.setAttribute('aria-label', muted ? '효과음 켜기' : '효과음 끄기');
   b.classList.toggle('off', muted);
   b.title = muted ? '누르면 효과음을 켭니다' : '누르면 효과음을 끕니다';
 }
@@ -468,6 +469,8 @@ const actions = {
 /* ───────────── 홈 화면 ───────────── */
 let selectedGame = null;
 
+const isPhone = () => matchMedia('(max-width: 700px)').matches;
+
 function renderHome() {
   const grid = $('#game-grid');
   grid.innerHTML = Object.values(GAMES).map((g) => `
@@ -491,7 +494,8 @@ function renderHome() {
     $('#create-game-label').textContent = g.name;
     $('#btn-create').disabled = false;
     $('#btn-create').textContent = `${g.short} 경매방 만들기`;
-    $('#create-name').focus();
+    if (isPhone()) $('#create-panel').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else $('#create-name').focus();
   };
   $('#create-name').value = me.name;
   $('#join-code').onkeydown = (e) => { if (e.key === 'Enter') $('#btn-join').click(); };
@@ -548,8 +552,46 @@ let lastShuffleId = null;
 let lastCurrentId = '';
 let lastSettingsJson = '';
 let lastStageHtml = '';
+let lastPhase = '';
+
+// 휴대폰 하단 탭 (넓은 화면에서는 모든 칸이 한꺼번에 보임)
+function showTab(tab) {
+  const changed = $('#view-room').dataset.tab !== tab;
+  $('#view-room').dataset.tab = tab;
+  document.querySelectorAll('.tabs [data-tab]').forEach((b) => {
+    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  if (changed && isPhone()) scrollTo(0, 0);
+}
+
+function renderTabs(r, caps, players) {
+  $('#tab-teams').textContent = caps.length || '';
+  $('#tab-players').textContent = players.length || '';
+  $('#tab-setup').hidden = !isHost(r);
+  const tab = $('#view-room').dataset.tab;
+  // 경매가 시작되거나 끝나면 경매 탭으로, 진행자 권한이 없어지면 설정 탭에서 나옴
+  if ((lastPhase && lastPhase !== r.phase) || (tab === 'setup' && !isHost(r))) showTab('stage');
+  lastPhase = r.phase;
+  $('#team-mini').innerHTML = caps.map((c) => `
+    <div class="tm ${c.clientId === me.id ? 'mine' : ''} ${r.auction?.bidderId === c.id ? 'leading' : ''}">
+      <span>${esc(c.name)}</span><b>${fmt(c.points)}</b><small>선수 ${rosterOf(r, c.id).length}/${slotsOf(r)}</small>
+    </div>`).join('');
+  const a = r.auction;
+  $('#mini-live').hidden = !a;
+  if (a) {
+    const bidder = r.captains?.[a.bidderId];
+    $('#mini-live').innerHTML = `<b>${esc(r.players?.[a.playerId]?.name)}</b><span>${bidder ? `${esc(bidder.name)} ${fmt(a.bid)}` : '입찰 없음'}</span><em id="mini-time"></em>`;
+  }
+}
 
 function enterRoom() {
+  $('#tabbar').hidden = false;
+  document.body.classList.add('in-room');
+  showTab('stage');
+  $('#tabbar').onclick = (e) => {
+    const b = e.target.closest('[data-tab]');
+    if (b) showTab(b.dataset.tab);
+  };
   $('#view-home').hidden = true;
   $('#view-room').hidden = false;
   $('#room-meta').hidden = false;
@@ -765,6 +807,8 @@ function render() {
   const caps = captainsOf(r);
   const players = playersOf(r);
 
+  renderTabs(r, caps, players);
+
   // 상단 정보
   const myP = myPlayerOf(r);
   const roles = [host && '진행자', mine && `${mine.name} ${R(r)}`, myP && '선수'].filter(Boolean);
@@ -921,8 +965,8 @@ function render() {
         </div>
         <div class="team-bar"><i style="width:${c.basePoints ? Math.max(0, Math.min(100, (c.points / c.basePoints) * 100)) : 0}%"></i></div>
         ${host ? `<div class="points-edit">
-          <input type="number" min="0" step="10" value="${c.basePoints}" data-points-input="${c.id}" aria-label="${esc(c.name)} 시작 포인트">
-          <button class="btn small" data-team-act="savePoints" data-id="${c.id}">포인트 저장</button>
+          <input type="number" inputmode="numeric" min="0" step="10" value="${c.basePoints}" data-points-input="${c.id}" aria-label="${esc(c.name)} 시작 포인트">
+          <button class="btn small" data-team-act="savePoints" data-id="${c.id}">저장</button>
           ${isDirector(r) ? '' : `<select class="grade-sel ${c.grade ? `g${c.grade}` : ''}" data-cap-grade="${c.id}" title="팀장 본인 경매 티어">${['', ...GRADES].map((g) => `<option value="${g}" ${(c.grade || '') === g ? 'selected' : ''}>${g ? `팀장 ${g}티어` : '팀장 티어 -'}</option>`).join('')}</select>`}
           ${removeBtn}
         </div>` : ''}
@@ -1301,6 +1345,8 @@ function tick() {
   const left = a.paused ? a.remaining : Math.max(0, a.endsAt - now());
   const sec = Math.ceil(left / 1000);
   text.textContent = sec;
+  const mini = $('#mini-time');
+  if (mini) mini.textContent = a.paused ? '정지' : sec;
   text.classList.toggle('danger', sec <= 5);
   fill.style.width = `${Math.min(100, (left / (room.settings.bidTime * 1000)) * 100)}%`;
   $('#btn-bid').disabled = a.paused || left <= 0 || bidBlocked;

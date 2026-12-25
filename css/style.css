@@ -44,7 +44,7 @@ h2 small, h4 small, .field small { color: var(--faint); font-weight: 500; font-s
 .chip { display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 13px; border: 0; border-radius: 9px;
   background: var(--s1); color: var(--text); font: inherit; font-size: 14px; font-weight: 600; }
 .chip.game { background: var(--accent); color: var(--ink); font-weight: 800; }
-.chip.code { cursor: pointer; transition: background .15s; }
+.chip.code { flex: none; white-space: nowrap; cursor: pointer; transition: background .15s; }
 .chip.code:hover { background: var(--s2); }
 .chip-label { color: var(--muted); }
 .chip.code b { font: 700 20px/1 var(--num); letter-spacing: .08em; }
@@ -322,6 +322,8 @@ textarea { display: block; margin: 0; resize: vertical; font-size: 15px; }
 .s-no { font: 700 34px/1 var(--num); color: var(--accent); }
 .s-name { font-size: 16px; font-weight: 800; line-height: 1.25; }
 .s-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted); }
+.s-front > * { flex: none; }
+.s-sub:has(.tag) { overflow: visible; }
 .shuffle-status { margin-top: 24px; font-size: 20px; font-weight: 700; color: var(--accent); opacity: 0; transition: opacity .3s; }
 .shuffle-overlay.done .shuffle-status { opacity: 1; }
 .shuffle-hint { margin-top: 6px; font-size: 14px; color: var(--muted); }
@@ -359,7 +361,11 @@ textarea { display: block; margin: 0; resize: vertical; font-size: 15px; }
 .result-panel.capturing .rc { animation: none; }
 .result-panel.capturing .no-capture { display: none !important; }
 
+/* 진행자에게는 티어 선택칸이 있으니 같은 표시를 두 번 하지 않음 */
+.pool li:has(.grade-sel) .p-tags .grade { display: none; }
+
 /* ───────── 작은 화면 ───────── */
+.team-mini, .tabbar { display: none; }
 @media (max-width: 1000px) {
   .room-grid, .setup-grid, .pool-grid { grid-template-columns: minmax(0, 1fr); }
   .game-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
@@ -369,37 +375,137 @@ textarea { display: block; margin: 0; resize: vertical; font-size: 15px; }
   .game-card:nth-child(n+4) .gc-art { width: 46%; right: -4%; }
   .home-panels { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 600px) {
-  .topbar { position: static; padding: 8px 14px; gap: 6px 14px; }
-  .chip { padding-inline: 10px; } .chip-label { display: none; }
-  .room-meta { flex-basis: 100%; gap: 6px; }
-  .container { padding: 14px 14px 56px; gap: 14px; }
+@media (max-width: 700px) {
+  /* 상단 바: 방에서는 한 줄 */
+  .topbar { position: static; min-height: 56px; padding: 8px 14px; gap: 8px; }
+  .in-room .brand span, .in-room .chip.game, .in-room .chip-label, .in-room #meta-online, .in-room #btn-sound span { display: none; }
+  .in-room .brand { padding: 9px 4px; }
+  .room-meta { gap: 6px; flex-wrap: nowrap; }
+  .room-meta .chip { min-height: 40px; padding-inline: 11px; }
+  #meta-me { flex: 0 1 auto; display: block; line-height: 40px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .room-meta .btn { flex: none; min-height: 40px; }
+  #btn-sound { width: 40px; padding: 0; }
+  #btn-host-login:not([hidden]) { width: 40px; padding: 0; }
+  #btn-host-login span { display: none; }
+
+  .container { padding: 14px 14px 48px; gap: 14px; }
   .panel, .result-panel, .home-panels .panel { padding: 18px; }
   .stage { padding: 0; }
-  .hero { padding: 14px 0 4px; }
+
+  /* 홈: 코드 입장을 맨 위에 한 줄로 */
+  .hero { padding: 10px 0 2px; }
   .hero p { font-size: 16px; }
+  .home-panels { display: contents; }
+  #join-panel { order: -1; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+  #join-panel .step { grid-column: 1 / -1; font-size: 19px; }
+  #join-panel .field { font-size: 0; }
+  #join-panel .hint { display: none; }
+  #join-panel .btn { min-height: 56px; }
+  .code-input { min-height: 56px; margin: 0; font-size: 30px; }
   .game-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
-  .game-card, .game-card:nth-child(n+4) { grid-column: auto; min-height: 190px; padding: 16px; }
-  .game-card:last-child:nth-child(odd) { grid-column: 1 / -1; min-height: 130px; }
-  .game-card:last-child:nth-child(odd) .gc-art { width: 38%; right: 4%; }
-  .gc-art, .game-card:nth-child(4) .gc-art { width: 72%; right: -14%; }
+  .game-card, .game-card:nth-child(n+4) { grid-column: auto; min-height: 168px; padding: 15px; }
+  .game-card:last-child:nth-child(odd) { grid-column: 1 / -1; min-height: 116px; }
+  .gc-art, .game-card:nth-child(4) .gc-art { width: 66%; right: -12%; }
+  .game-card:last-child:nth-child(odd) .gc-art { width: 34%; right: 4%; }
   .mode-pick, .profile-form { grid-template-columns: minmax(0, 1fr); }
-  .form-grid.two { gap: 12px; }
-  .stage-field { min-height: 230px; padding: 18px 18px 28px; }
+
+  /* 방: 하단 탭으로 나눠 보기 */
+  .in-room .container { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+  #view-room[data-tab="stage"] [data-sec]:not([data-sec="stage"]),
+  #view-room[data-tab="teams"] [data-sec]:not([data-sec="teams"]),
+  #view-room[data-tab="players"] [data-sec]:not([data-sec="players"]),
+  #view-room[data-tab="setup"] [data-sec]:not([data-sec="setup"]),
+  #view-room:is([data-tab="players"], [data-tab="setup"]) .room-grid { display: none; }
+  .room-grid { gap: 14px; }
+  .tabbar { position: fixed; inset: auto 0 0; z-index: 30; display: block; padding-bottom: env(safe-area-inset-bottom, 0px); background: var(--s1); box-shadow: 0 -1px 0 var(--line); }
+  .tabs { display: flex; }
+  .tabs button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 60px; padding: 6px 2px;
+    border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .tabs .i { width: 22px; height: 22px; }
+  .tabs b { font-weight: 700; }
+  .tabs [aria-current] { color: var(--accent); font-weight: 800; }
+  .mini-live { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 18px; border: 0; background: var(--accent); color: var(--ink); font: inherit; font-size: 15px; cursor: pointer; }
+  .mini-live b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mini-live span { flex: 1; font-weight: 600; text-align: left; white-space: nowrap; }
+  .mini-live em { font: 700 28px/1 var(--num); }
+  #view-room[data-tab="stage"] ~ .tabbar .mini-live { display: none; }
+
+  .team-mini { display: flex; gap: 8px; overflow-x: auto; margin-inline: -14px; padding: 3px 14px; scrollbar-width: none; }
+  .team-mini:empty { display: none; }
+  .tm { flex: 1 0 104px; display: flex; flex-direction: column; padding: 11px 13px; border-radius: 12px; background: var(--s1); }
+  .tm span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 700; }
+  .tm b { font: 700 24px/1.1 var(--num); }
+  .tm small { font-size: 13px; color: var(--muted); }
+  .tm.mine span { color: var(--accent); }
+  .tm.leading { box-shadow: inset 0 0 0 2px var(--accent); }
+
+  /* 무대 */
+  .stage-field { min-height: 220px; padding: 18px 18px 26px; }
+  .stage-player { padding-top: 10px; }
+  .sp-name { font-size: 38px; }
+  .sp-nick { font-size: 17px; }
   .timer-text { font-size: 76px; }
-  .bid-row { padding: 16px 18px; }
-  .stage-bid { font-size: 52px; }
+  .bid-row { padding: 14px 18px; }
+  .stage-bid { font-size: 50px; }
   .stage-bidder { font-size: 16px; }
-  .bid-controls { margin: 0 10px 10px; padding: 14px; }
-  .bid-input-row .btn { min-width: 104px; }
-  .quick-bids .btn:nth-child(5):last-child { grid-column: span 2; }
+  .bid-controls { gap: 10px; margin: 0 10px 10px; padding: 14px; }
+  .my-team-line { font-size: 14px; }
+  .my-team-line .hint { display: none; }
+  .stage .sp-tags { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .stage .sp-tags .tag { flex: none; }
+  .quick-bids { grid-template-columns: repeat(6, 1fr); }
+  .quick-bids .btn { grid-column: span 2; }
+  .quick-bids .btn:nth-child(4):nth-last-child(2), .quick-bids .btn:nth-child(5):last-child { grid-column: span 3; }
+  .quick-bids .hint { grid-column: 1 / -1; }
+  .bid-input-row .btn { min-width: 116px; }
   .host-controls { padding: 16px 18px 20px; }
-  .btn.small { min-height: 40px; }
-  .p-actions .btn:has(.i) { width: 40px; }
-  .grade-sel, .points-edit input { min-height: 40px; }
-  .order-strip { margin-inline: -18px; padding-inline: 18px; }
-  .dlg-body { padding: 20px; }
-  .toast { bottom: 16px; }
+  .host-controls .btn-row:not(.secondary) .btn { flex: 1 1 auto; min-height: 50px; padding-inline: 10px; }
+  .order-strip { margin-inline: -18px; padding-inline: 18px; scrollbar-width: none; }
+  .o-card { flex-basis: 124px; }
+
+  /* 팀 · 선수 · 설정 */
+  .btn.small, .grade-sel, .points-edit input { min-height: 42px; }
+  .points-edit { flex-wrap: nowrap; }
+  .points-edit input { flex: 1 1 52px; }
+  .points-edit .btn, .points-edit .grade-sel { flex: none; }
+  .points-edit .grade-sel { padding-left: 9px; padding-right: 25px; }
+  .points-edit .btn:has(.i), .p-actions .btn:has(.i) { width: 42px; }
+  .pool { max-height: none; }
+  .p-actions { width: 100%; }
+  .p-actions .grade-sel { flex: 1; }
+  .card { padding: 16px; }
+  .setup-panel > summary { display: none; }
+  .form-grid.two, .form-grid.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  .pair > div, .pair > .btn, .two > .field.end, #form-player .field:has([name="memo"]) { grid-column: 1 / -1; }
+  .result-panel .btn-row { width: 100%; }
+  .result-panel .btn-row .btn { flex: 1 1 auto; padding-inline: 10px; }
+
+  /* 창: 아래에서 올라오고 확인 버튼은 항상 보이게 */
+  .dlg { width: 100%; max-width: none; max-height: 92dvh; margin: auto 0 0; border-radius: 20px 20px 0 0; }
+  .dlg-body { padding: 22px 18px 0; }
+  .dlg-actions { position: sticky; bottom: 0; margin: 0 -18px; padding: 12px 18px calc(14px + env(safe-area-inset-bottom, 0px)); background: var(--s1); }
+  .dlg-actions .btn { flex: 1; min-height: 50px; }
+  .toast { bottom: calc(126px + env(safe-area-inset-bottom, 0px)); width: calc(100vw - 32px); text-align: center; }
+  body:not(.in-room) .toast { bottom: 16px; }
+  .shuffle-grid { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .s-card { height: 158px; }
+  .s-front { padding: 10px; }
+}
+/* 세로가 짧은 휴대폰: 입찰 버튼이 한 화면에 들어오게 */
+@media (max-width: 700px) and (max-height: 700px) {
+  .stage.live .stage-field { min-height: 0; }
+  .stage.live .timer-text { font-size: 60px; }
+  .stage.live .sp-name { font-size: 32px; }
+  .stage-bid { font-size: 42px; }
+  .bid-row { padding-block: 9px; }
+  .bid-row .label { display: none; }
+  .stage.live .stage-field { padding: 14px 18px 22px; }
+  .stage.live .sp-tags, .stage.live .sp-memo { margin-top: 8px; }
+  .stage.live .sp-memo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+  .stage.live .stage-player { padding-top: 0; }
+  .bid-controls { gap: 8px; padding: 11px; }
+  .quick-bids .btn { min-height: 44px; }
+  .bid-input-row input, .bid-input-row .btn { min-height: 48px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
