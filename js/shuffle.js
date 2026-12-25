@@ -1,3 +1,5 @@
+import { icon } from './icons.js';
+
 // 경매 순서 추첨 애니메이션: 카드를 가운데에 모아 섞은 뒤, 순서대로 한 장씩 펼쳐 뒤집습니다.
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -15,7 +17,7 @@ export function playShuffle(players, { onDeal, onDone } = {}) {
   ov.className = 'shuffle-overlay';
   ov.innerHTML = `
     <div class="shuffle-box">
-      <h2>🎲 경매 순서 추첨</h2>
+      <h2>경매 순서 추첨</h2>
       <div class="shuffle-grid"></div>
       <div class="shuffle-status">순서 확정! 곧 경매를 시작합니다</div>
       <div class="shuffle-hint">화면을 클릭하면 건너뜁니다</div>
@@ -28,7 +30,7 @@ export function playShuffle(players, { onDeal, onDone } = {}) {
     el.className = 's-card';
     el.innerHTML = `
       <div class="s-inner">
-        <div class="s-face s-back">?</div>
+        <div class="s-face s-back">${icon('gavel')}</div>
         <div class="s-face s-front">
           <div class="s-no">${i + 1}</div>
           <div class="s-name">${esc(p.name)}</div>

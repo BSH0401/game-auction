@@ -1,5 +1,6 @@
 import { GAMES, DEFAULT_SETTINGS } from './games.js';
 import { playShuffle } from './shuffle.js';
+import { icon, hydrateIcons, gameArt } from './icons.js';
 import {
   now, roomExists, createRoomData, watchRoom, mutateRoom, joinPresence, watchPresence, updatePresence,
 } from './firebase.js';
@@ -29,6 +30,25 @@ function toast(msg, isError = false) {
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, 2500);
+}
+
+// 확인 창. 확인을 누르면 true(비밀번호 창이면 입력값), 취소하면 false
+function ask({ title, text = '', ok = '확인', danger = false, password = false }) {
+  const d = $('#dlg-ask');
+  $('#ask-title').textContent = title;
+  $('#ask-text').textContent = text;
+  $('#ask-text').hidden = !text;
+  $('#ask-field').hidden = !password;
+  $('#ask-input').value = '';
+  $('#ask-ok').textContent = ok;
+  $('#ask-ok').className = `btn ${danger ? 'danger-fill' : 'primary'}`;
+  $('#ask-cancel').onclick = () => d.close('');
+  d.returnValue = '';
+  d.showModal();
+  if (password) $('#ask-input').focus();
+  return new Promise((done) => {
+    d.onclose = () => done(d.returnValue === 'ok' && (password ? $('#ask-input').value : true));
+  });
 }
 
 // 효과음 (첫 클릭 이후에만 재생 가능)
@@ -439,17 +459,23 @@ function renderHome() {
   const grid = $('#game-grid');
   grid.innerHTML = Object.values(GAMES).map((g) => `
     <button class="game-card" data-game="${g.id}" style="--c:${g.color}">
-      <div class="gc-short">${esc(g.short)}</div>
-      <div class="gc-name">${esc(g.name)}</div>
-      <div class="gc-info">${g.teamSize}인 팀 · ${esc(g.positions.join(' / '))}</div>
+      ${gameArt(g.id)}
+      <span class="gc-short">${esc(g.short)}</span>
+      <span class="gc-name">${esc(g.name)}</span>
+      <span class="gc-info">${g.teamSize}인 팀</span>
     </button>`).join('');
   grid.onclick = (e) => {
     const card = e.target.closest('.game-card');
     if (!card) return;
     selectedGame = card.dataset.game;
-    grid.querySelectorAll('.game-card').forEach((el) => el.classList.toggle('selected', el === card));
+    grid.querySelectorAll('.game-card').forEach((el) => {
+      el.classList.toggle('selected', el === card);
+      el.setAttribute('aria-pressed', el === card);
+    });
+    grid.classList.add('picked');
     const g = GAMES[selectedGame];
-    $('#create-game-label').textContent = `· ${g.name}`;
+    document.documentElement.style.setProperty('--accent', g.color);
+    $('#create-game-label').textContent = g.name;
     $('#btn-create').disabled = false;
     $('#btn-create').textContent = `${g.short} 경매방 만들기`;
     $('#create-name').focus();
@@ -464,7 +490,7 @@ function renderHome() {
     me.name = name;
     $('#btn-create').disabled = true;
     try {
-      const newCode = await makeRoom(selectedGame, name, $('#create-mode').value, $('#create-pw').value);
+      const newCode = await makeRoom(selectedGame, name, $('#create-mode input:checked').value, $('#create-pw').value);
       location.search = `?room=${newCode}`;
     } catch (e) {
       console.error(e);
@@ -508,6 +534,7 @@ let bidBlocked = false;
 let lastShuffleId = null;
 let lastCurrentId = '';
 let lastSettingsJson = '';
+let lastStageHtml = '';
 
 function enterRoom() {
   $('#view-home').hidden = true;
@@ -527,11 +554,11 @@ function enterRoom() {
   };
 
   document.querySelectorAll('[data-host]').forEach((btn) => {
-    btn.onclick = () => {
+    btn.onclick = async () => {
       const a = btn.dataset.host;
-      if (a === 'reset' && !confirm('모든 낙찰을 취소하고 준비 단계로 돌아갈까요?')) return;
-      if (a === 'finish' && !confirm('경매를 종료할까요?')) return;
-      if (a === 'autoAssign' && !confirm('남은 선수(대기·유찰)를 빈자리가 많은 팀부터 0P로 자동 배정할까요?\n티어가 겹치는 팀에는 넣지 않습니다.')) return;
+      if (a === 'reset' && !await ask({ title: '처음부터 다시 할까요?', text: '모든 낙찰을 취소하고 준비 단계로 돌아갑니다.', ok: '처음부터 다시', danger: true })) return;
+      if (a === 'finish' && !await ask({ title: '경매를 종료할까요?', text: '지금까지의 낙찰 결과로 결과 화면을 보여줍니다.', ok: '경매 종료' })) return;
+      if (a === 'autoAssign' && !await ask({ title: '남은 선수를 자동 배정할까요?', text: '대기·유찰 선수를 빈자리가 많은 팀부터 0P로 넣습니다. 티어가 겹치는 팀에는 넣지 않습니다.', ok: '자동 배정' })) return;
       actions[a]();
     };
   });
@@ -548,7 +575,7 @@ function enterRoom() {
     if (sel) actions.setCaptainGrade(sel.dataset.capGrade, sel.value);
   };
   $('#btn-host-login').onclick = async () => {
-    const pw = prompt('진행자 비밀번호를 입력하세요.');
+    const pw = await ask({ title: '진행자 로그인', text: '방을 만들 때 정한 비밀번호를 입력하면 이 기기로 진행자 권한이 넘어옵니다.', ok: '로그인', password: true });
     if (!pw) return;
     if (await actions.claimHost(pw)) toast('진행자 권한을 가져왔습니다.');
   };
@@ -556,7 +583,7 @@ function enterRoom() {
     const inp = e.target.closest('[data-points-input]');
     if (inp && e.key === 'Enter') document.querySelector(`[data-team-act="savePoints"][data-id="${inp.dataset.pointsInput}"]`).click();
   };
-  $('#teams').onclick = (e) => {
+  $('#teams').onclick = async (e) => {
     const b = e.target.closest('[data-team-act]');
     if (!b) return;
     const id = b.dataset.id;
@@ -566,7 +593,7 @@ function enterRoom() {
       if (v === '') return toast('포인트를 입력하세요.', true);
       actions.editPoints(id, Number(v)).then((ok) => ok && toast(`${room.captains[id]?.name} ${R(room)} 포인트를 저장했습니다.`));
     } else if (act === 'removeCaptain') {
-      if (confirm(`이 ${R(room)}을 삭제할까요?`)) actions.removeCaptain(id);
+      if (await ask({ title: `${room.captains[id]?.name} ${R(room)} 자리를 삭제할까요?`, ok: '삭제', danger: true })) actions.removeCaptain(id);
     } else actions[act](id);
   };
 
@@ -574,12 +601,12 @@ function enterRoom() {
     const sel = e.target.closest('[data-grade-for]');
     if (sel) actions.setGrade(sel.dataset.gradeFor, sel.value);
   };
-  document.querySelector('.pool-grid').onclick = (e) => {
+  document.querySelector('.pool-grid').onclick = async (e) => {
     const b = e.target.closest('[data-pool-act]');
     if (!b) return;
     const act = b.dataset.poolAct;
-    if (act === 'removePlayer' && !confirm('이 선수를 삭제할까요?')) return;
-    if (act === 'revertSale' && !confirm('낙찰을 취소하고 포인트를 돌려줄까요?')) return;
+    if (act === 'removePlayer' && !await ask({ title: `${room.players[b.dataset.id]?.name} 선수를 삭제할까요?`, ok: '삭제', danger: true })) return;
+    if (act === 'revertSale' && !await ask({ title: '낙찰을 취소할까요?', text: '선수는 다시 대기 상태가 되고, 쓴 포인트는 팀에 돌아갑니다.', ok: '낙찰 취소' })) return;
     if (act === 'editPlayer') return openEditDialog(b.dataset.id);
     actions[act](b.dataset.id);
   };
@@ -663,8 +690,8 @@ function setupForms() {
     const prof = { name: f.get('name'), nick: f.get('nick'), tier: f.get('tier'), positions: f.getAll('pos'), memo: f.get('memo') };
     actions.updateSelf(prof).then((ok) => ok && toast('프로필을 저장했습니다.'));
   };
-  $('#btn-profile-withdraw').onclick = () => {
-    if (confirm('선수 등록을 취소할까요? (관전자가 됩니다)')) actions.withdrawSelf();
+  $('#btn-profile-withdraw').onclick = async () => {
+    if (await ask({ title: '선수 등록을 취소할까요?', text: '취소하면 관전자가 됩니다.', ok: '등록 취소', danger: true })) actions.withdrawSelf();
   };
   $('#form-player').onsubmit = (e) => {
     e.preventDefault();
@@ -732,28 +759,43 @@ function render() {
   document.querySelectorAll('.captain-only').forEach((el) => { el.hidden = isDirector(r); });
 
   // 단계 표시
-  const phaseText = {
-    setup: `준비 중 — 진행자가 ${R(r)}과 선수를 등록하고 있습니다`,
-    auction: a ? (a.paused ? '⏸ 일시정지' : '🔴 경매 진행 중') : '다음 선수 대기 중',
-    done: '🏁 경매 종료',
+  $('#view-room').dataset.phase = r.phase;
+  const cur = a && r.players?.[a.playerId];
+  const order = queueOf(r);
+  const waitingCount = players.filter((p) => p.status === 'waiting').length;
+  $('#phase-label').textContent = {
+    setup: '준비 중',
+    auction: a ? `${a.paused ? '일시정지' : '경매 중'} · ${order.length}명 중 ${order.indexOf(a.playerId) + 1}번째` : '다음 선수 대기 중',
+    done: '경매 종료',
   }[r.phase];
-  $('#phase-label').textContent = phaseText;
 
   // 경매 무대
-  const cur = a && r.players?.[a.playerId];
-  $('#stage-player').innerHTML = cur
+  const stageHtml = cur
     ? `<div class="sp-name">${esc(cur.name)}</div>
-       ${cur.nick ? `<div class="sp-nick">🎮 ${esc(cur.nick)}</div>` : ''}
+       ${cur.nick ? `<div class="sp-nick">${esc(cur.nick)}</div>` : ''}
        <div class="sp-tags">${playerTags(cur)}</div>
-       ${cur.memo ? `<div class="sp-memo">“${esc(cur.memo)}”</div>` : ''}`
-    : `<div class="stage-empty">${r.phase === 'done' ? '🏁 모든 경매가 끝났습니다.' : r.phase === 'setup' ? '진행자가 경매를 시작하면 여기에 선수가 나옵니다.' : '다음 선수를 기다리는 중…'}</div>`;
+       ${cur.memo ? `<div class="sp-memo">${esc(cur.memo)}</div>` : ''}`
+    : r.phase === 'setup'
+      ? `<div class="sp-invite"><span>방 코드</span><strong>${esc(code)}</strong></div>
+         <p class="sp-guide">${host ? '코드나 링크를 공유해 사람을 모은 뒤 경매를 시작하세요.' : '진행자가 경매를 시작하면 여기에 선수가 나옵니다.'}</p>
+         <div class="sp-counts"><span><b>${caps.length}</b>팀</span><span><b>${players.length}</b>선수</span><span><b>${caps.length * slotsOf(r)}</b>채울 자리</span></div>`
+      : `<div class="sp-name sm">${r.phase === 'done' ? '모든 경매가 끝났습니다' : waitingCount ? `다음 선수를 기다리는 중` : '대기 중인 선수가 없습니다'}</div>
+         ${r.phase === 'done' ? '' : `<p class="sp-guide">대기 ${waitingCount}명 · 유찰 ${players.filter((p) => p.status === 'unsold').length}명</p>`}`;
+  if (stageHtml !== lastStageHtml) { lastStageHtml = stageHtml; $('#stage-player').innerHTML = stageHtml; }
+  $('.stage').classList.toggle('live', !!a);
   $('#stage-bid').textContent = a ? fmt(a.bid) : '-';
   const bidder = a?.bidderId && r.captains?.[a.bidderId];
-  $('#stage-bidder').textContent = a ? (bidder ? `최고 입찰: ${bidder.name}` : '아직 입찰 없음') : '';
+  $('#stage-bidder').textContent = a ? (bidder ? `${bidder.name} 팀이 최고 입찰` : `첫 입찰을 기다립니다 · 최소 ${fmt(minBidOf(r))}`) : '';
 
   // 새 입찰 효과음
   const bidKey = a ? `${a.playerId}:${a.bid}` : '';
-  if (bidKey !== lastBidKey && a?.bid) beep(880);
+  if (bidKey !== lastBidKey && a?.bid) {
+    beep(880);
+    $('#stage-bid').getAnimations().forEach((x) => x.cancel());
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      $('#stage-bid').animate([{ transform: 'scale(1.12)' }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
+  }
   if (lastBidKey && !a) beep(330, 0.4, 'triangle');
   lastBidKey = bidKey;
 
@@ -816,7 +858,7 @@ function render() {
     const g = a ? gradeBlocked(r, mine.id, r.players?.[a.playerId]) : 0;
     bidBlocked = !!g;
     $('#bid-blocked').hidden = !g;
-    $('#bid-blocked').textContent = g ? `⛔ 우리 팀에 이미 ${g}티어 선수가 있어서 이 선수에게는 입찰할 수 없습니다.` : '';
+    $('#bid-blocked').textContent = g ? `우리 팀에 이미 ${g}티어 선수가 있어서 이 선수에게는 입찰할 수 없습니다.` : '';
     $('#quick-bids').querySelectorAll('button').forEach((b) => { b.disabled = !!g; });
   } else bidBlocked = false;
 
@@ -846,7 +888,7 @@ function render() {
   document.querySelectorAll('[data-points-input]').forEach((el) => {
     if (el.value !== el.defaultValue) typed[el.dataset.pointsInput] = el.value;
   });
-  $('#teams-sub').textContent = `${isDirector(r) ? '🎩 감독' : '👑 팀장'} 경매 · 팀마다 ${slotsOf(r)}명 경매`;
+  $('#teams-sub').textContent = `${R(r)} 경매 · 팀마다 ${slotsOf(r)}명`;
   const anyGrade = players.some((p) => p.grade) || caps.some((c) => c.grade);
   $('#teams').innerHTML = caps.length ? caps.map((c) => {
     const roster = rosterOf(r, c.id);
@@ -854,26 +896,27 @@ function render() {
     const btns = [];
     if (c.clientId === me.id) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">나가기</button>`);
     else if (host && c.clientId) btns.push(`<button class="btn small ghost" data-team-act="releaseCaptain" data-id="${c.id}">해제</button>`);
-    if (host && r.phase === 'setup') btns.push(`<button class="btn small ghost danger" data-team-act="removeCaptain" data-id="${c.id}">삭제</button>`);
+    const removeBtn = r.phase === 'setup' ? `<button class="btn small ghost danger" data-team-act="removeCaptain" data-id="${c.id}" title="자리 삭제" aria-label="${esc(c.name)} 자리 삭제">${icon('x')}</button>` : '';
     return `
       <div class="team ${c.clientId === me.id ? 'mine' : ''} ${a?.bidderId === c.id ? 'leading' : ''}">
         <div class="team-head">
-          <div><div class="team-name">${isDirector(r) ? '🎩' : '👑'} ${esc(c.name)}${c.clientId === me.id ? ' <span class="me-tag">나</span>' : ''}</div>
-            <div class="team-sub">${c.clientId ? `● ${esc(c.clientName)} 접속` : '○ 비어 있는 자리'} · 시작 ${fmt(c.basePoints)}</div></div>
-          <div class="team-points"><small>잔여</small>${fmt(c.points)}</div>
+          <div><div class="team-name">${icon(isDirector(r) ? 'headset' : 'crown')}${esc(c.name)}${c.clientId === me.id ? ' <span class="me-tag">나</span>' : ''}</div>
+            <div class="team-sub"><span class="dot ${c.clientId ? 'on' : ''}"></span>${c.clientId ? `${esc(c.clientName)} 참가` : '비어 있는 자리'} · 선수 ${roster.length}/${slotsOf(r)}</div></div>
+          <div class="team-points">${fmt(c.points)}<small>시작 ${fmt(c.basePoints)}</small></div>
         </div>
+        <div class="team-bar"><i style="width:${c.basePoints ? Math.max(0, Math.min(100, (c.points / c.basePoints) * 100)) : 0}%"></i></div>
         ${host ? `<div class="points-edit">
           <input type="number" min="0" step="10" value="${c.basePoints}" data-points-input="${c.id}" aria-label="${esc(c.name)} 시작 포인트">
           <button class="btn small" data-team-act="savePoints" data-id="${c.id}">포인트 저장</button>
           ${isDirector(r) ? '' : `<select class="grade-sel ${c.grade ? `g${c.grade}` : ''}" data-cap-grade="${c.id}" title="팀장 본인 경매 티어">${['', ...GRADES].map((g) => `<option value="${g}" ${(c.grade || '') === g ? 'selected' : ''}>${g ? `팀장 ${g}티어` : '팀장 티어 -'}</option>`).join('')}</select>`}
+          ${removeBtn}
         </div>` : ''}
         ${!host && !isDirector(r) && c.grade ? `<div class="team-sub">팀장 <span class="tag grade g${c.grade}">${c.grade}티어</span></div>` : ''}
         <div class="roster">
-          ${roster.map((p) => `<span class="slot" title="${esc([p.nick, p.tier, (p.positions || []).join('/')].filter(Boolean).join(' · '))}">${p.grade ? `<span class="slot-g g${p.grade}">${p.grade}</span>` : ''}${esc(p.name)}<span class="price">${fmt(p.price)}</span></span>`).join('')}
+          ${roster.map((p) => `<span class="slot" title="${esc([p.nick, p.tier, (p.positions || []).join('/')].filter(Boolean).join(' · '))}">${p.grade ? `<span class="slot-g g${p.grade}">${p.grade}</span>` : ''}<span class="slot-n">${esc(p.name)}</span><span class="price">${fmt(p.price)}</span></span>`).join('')}
           ${'<span class="slot empty">빈 자리</span>'.repeat(empty)}
-          <span class="roster-count">${roster.length}/${slotsOf(r)}</span>
         </div>
-        ${anyGrade ? `<div class="grade-dots" title="이미 뽑은 경매 티어">${GRADES.map((g) => `<span class="gd g${g} ${teamGrades(r, c.id).includes(g) ? 'on' : ''}">${g}</span>`).join('')}</div>` : ''}
+        ${anyGrade && r.phase !== 'setup' ? `<div class="grade-dots" title="이미 뽑은 경매 티어">${GRADES.map((g) => `<span class="gd g${g} ${teamGrades(r, c.id).includes(g) ? 'on' : ''}">${g}</span>`).join('')}</div>` : ''}
         ${btns.length ? `<div class="btn-row">${btns.join('')}</div>` : ''}
       </div>`;
   }).join('') : `<div class="empty-box">아직 ${R(r)}이 없습니다.<br><small>들어오는 사람이 ${R(r)} 역할을 고르거나, 진행자가 아래 설정에서 자리를 만들 수 있어요.</small></div>`;
@@ -889,7 +932,7 @@ function render() {
   const item = (p, extra = '') => `
     <li class="${p.status === 'current' ? 'current' : ''}">
       <div class="p-info">
-        <div class="p-line">${p.clientId ? '<span class="p-self" title="본인이 접속해서 작성">🙋</span>' : ''}<b>${esc(p.name)}</b>${p.nick ? `<span class="p-nick">${esc(p.nick)}</span>` : ''}</div>
+        <div class="p-line">${p.clientId ? `<span class="p-self" title="본인이 접속해서 작성">${icon('user')}</span>` : ''}<b>${esc(p.name)}</b>${p.nick ? `<span class="p-nick">${esc(p.nick)}</span>` : ''}</div>
         <div class="p-tags">${playerTags(p)}${p.memo ? `<span class="p-memo">${esc(p.memo)}</span>` : ''}${extra}</div>
       </div>
       <div class="p-actions">${poolButtons(p, host, canStartOne, r)}</div>
@@ -937,10 +980,39 @@ function render() {
   // 로그
   $('#logs').innerHTML = [...(r.logs || [])].reverse().map((l) => {
     const t = new Date(l.t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    return `<li><time>${t}</time>${esc(l.msg)}</li>`;
+    return `<li><time>${t}</time>${esc(l.msg.replace(/^[\p{Extended_Pictographic}\uFE0F\s⟲]+/u, ''))}</li>`;
   }).join('');
 
   tick();
+}
+
+// 이미지에 글꼴을 넣기 위한 CSS. 결과 화면에 실제로 쓰인 글자가 든 글꼴 조각만 내려받음
+async function fontCssFor(node) {
+  const chars = [...new Set(node.textContent)].map((c) => c.codePointAt(0));
+  const inRange = (range) => !range || range.split(',').some((part) => {
+    const [a, b = a] = part.trim().replace(/^U\+/i, '').split('-');
+    const lo = parseInt(a.replace(/\?/g, '0'), 16); const hi = parseInt(b.replace(/\?/g, 'F'), 16);
+    return chars.some((c) => c >= lo && c <= hi);
+  });
+  const jobs = [];
+  for (const sheet of document.styleSheets) {
+    let rules = [];
+    try { rules = [...sheet.cssRules]; } catch { continue; }
+    for (const rule of rules) {
+      if (!(rule instanceof CSSFontFaceRule) || !inRange(rule.style.getPropertyValue('unicode-range'))) continue;
+      const src = rule.style.getPropertyValue('src');
+      const url = src.match(/url\(["']?([^"')]+)["']?\)/)?.[1];
+      if (!url) continue;
+      jobs.push((async () => {
+        const blob = await (await fetch(new URL(url, sheet.href || location.href))).blob();
+        const data = await new Promise((ok, no) => {
+          const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = no; fr.readAsDataURL(blob);
+        });
+        return `@font-face{font-family:${rule.style.getPropertyValue('font-family')};font-weight:${rule.style.getPropertyValue('font-weight') || 'normal'};src:url(${data}) format("woff2");}`;
+      })().catch(() => ''));
+    }
+  }
+  return (await Promise.all(jobs)).join('\n');
 }
 
 // 결과 화면을 PNG로 만들기 (필요할 때만 라이브러리를 불러옴)
@@ -955,7 +1027,8 @@ async function captureResult(mode) {
     node.classList.add('capturing'); // 등장 애니메이션을 꺼서 투명하게 찍히지 않게
     const blob = await toPngLib(node, {
       pixelRatio: 2,
-      backgroundColor: getComputedStyle(document.body).backgroundColor || '#0d0f14',
+      fontEmbedCSS: await fontCssFor(node),
+      backgroundColor: getComputedStyle(document.body).backgroundColor || '#141416',
       filter: (el) => !el.classList?.contains('no-capture'),
       style: { margin: '0' },
     });
@@ -986,7 +1059,7 @@ function renderResultCards(r, caps) {
   const total = sold.reduce((s, p) => s + p.price, 0);
   $('#result-sub').textContent = `${new Date().toLocaleDateString('ko-KR')} · ${game.name} · 팀 ${caps.length}개 · 낙찰 ${sold.length}명 · 총 ${fmt(total)}`
     + (top ? ` · 최고가 ${top.name} ${fmt(top.price)}` : '');
-  const leaderIcon = isDirector(r) ? '🎩' : '👑';
+  const leaderIcon = icon(isDirector(r) ? 'headset' : 'crown');
   const html = caps.map((c, i) => {
     const roster = rosterOf(r, c.id).sort((x, y) => (x.grade || 9) - (y.grade || 9) || y.price - x.price);
     const spent = roster.reduce((s, p) => s + p.price, 0);
@@ -994,9 +1067,8 @@ function renderResultCards(r, caps) {
     return `
       <article class="rc" style="--i:${i}">
         <header class="rc-head">
-          <div class="rc-no">TEAM ${i + 1}</div>
-          <h3>${leaderIcon} ${esc(c.name)} 팀</h3>
-          <div class="rc-leader">${R(r)} ${esc(c.clientName || c.name)}</div>
+          <h3>${esc(c.name)} 팀</h3>
+          <div class="rc-leader">${leaderIcon}${R(r)} ${esc(c.clientName || c.name)}</div>
         </header>
         <div class="rc-stats">
           <div><small>사용</small><b>${fmt(spent)}</b></div>
@@ -1012,7 +1084,7 @@ function renderResultCards(r, caps) {
                 <b>${esc(p.name)}</b>${p.nick ? `<span class="rc-nick">${esc(p.nick)}</span>` : ''}
                 <span class="rc-meta">${[p.tier, (p.positions || []).join('/')].filter(Boolean).map(esc).join(' · ')}</span>
               </div>
-              <span class="rc-price">${p === top ? '💎 ' : ''}${fmt(p.price)}</span>
+              <span class="rc-price">${p === top ? icon('star') : ''}${fmt(p.price)}</span>
             </li>`).join('') || '<li class="rc-empty">낙찰된 선수 없음</li>'}
         </ul>
       </article>`;
@@ -1034,8 +1106,8 @@ function renderProfile(r) {
   form.querySelectorAll('input, select, button').forEach((el) => { el.disabled = !canEdit; });
   $('#btn-profile-withdraw').hidden = !canEdit;
   const team = p.captainId && r.captains?.[p.captainId];
-  $('#profile-note').innerHTML = p.status === 'sold' ? `🎉 <b>${esc(team?.name || '?')}</b> 팀에 ${fmt(p.price)}로 낙찰되었습니다!`
-    : p.status === 'current' ? '🔴 지금 경매 중입니다!'
+  $('#profile-note').innerHTML = p.status === 'sold' ? `<b>${esc(team?.name || '?')}</b> 팀에 ${fmt(p.price)}로 낙찰되었습니다!`
+    : p.status === 'current' ? '지금 경매 중입니다!'
       : '경매에 나가기 전까지 언제든 수정할 수 있습니다.';
 
   // 저장된 값이 바뀌었을 때만 입력칸을 채움 (입력 중인 내용은 유지)
@@ -1070,7 +1142,7 @@ function openJoinDialog() {
   const leaderRole = isDirector(r) ? 'director' : 'captain';
   $('#join-game').textContent = game.name;
   $('#join-game-short').textContent = `· ${game.short}에 맞는 항목`;
-  $('#join-desc').textContent = `${isDirector(r) ? '🎩 감독' : '👑 팀장'} 경매 · 팀 ${r.settings.teamSize}인 · 방 코드 ${code}`;
+  $('#join-desc').textContent = `${R(r)} 경매 · 팀 ${r.settings.teamSize}인 · 방 코드 ${code}`;
   el.nickname.value = me.name;
   // 이 방의 경매 방식과 다른 리더 역할은 고를 수 없게
   for (const opt of el.role.options) {
@@ -1184,13 +1256,13 @@ function poolButtons(p, host, canStartOne, r) {
     b.push(`<select class="grade-sel ${p.grade ? `g${p.grade}` : ''}" data-grade-for="${p.id}" title="경매 티어">${['', ...GRADES].map((g) => `<option value="${g}" ${(p.grade || '') === g ? 'selected' : ''}>${g ? `${g}티어` : '티어 -'}</option>`).join('')}</select>`);
   }
   if (p.status !== 'current') {
-    b.push(`<button class="btn small ghost" data-pool-act="editPlayer" data-id="${p.id}" title="프로필 수정">✏</button>`);
+    b.push(`<button class="btn small ghost" data-pool-act="editPlayer" data-id="${p.id}" title="프로필 수정" aria-label="프로필 수정">${icon('edit')}</button>`);
   }
   if (canStartOne && (p.status === 'waiting' || p.status === 'unsold')) {
     b.push(`<button class="btn small" data-pool-act="next" data-id="${p.id}">경매</button>`);
   }
   if (p.status === 'waiting' || p.status === 'unsold') {
-    b.push(`<button class="btn small ghost danger" data-pool-act="removePlayer" data-id="${p.id}" title="삭제">✕</button>`);
+    b.push(`<button class="btn small ghost danger" data-pool-act="removePlayer" data-id="${p.id}" title="삭제" aria-label="삭제">${icon('x')}</button>`);
   }
   if (p.status === 'sold' && !r.auction) {
     b.push(`<button class="btn small ghost" data-pool-act="revertSale" data-id="${p.id}">낙찰취소</button>`);
@@ -1207,13 +1279,13 @@ function tick() {
   const text = $('#timer-text');
   const fill = $('#timer-fill');
   if (!a) {
-    text.textContent = '--'; text.classList.remove('danger'); fill.style.width = '0';
+    text.textContent = ''; text.classList.remove('danger'); fill.style.width = '0';
     $('#btn-bid').disabled = true;
     return;
   }
   const left = a.paused ? a.remaining : Math.max(0, a.endsAt - now());
   const sec = Math.ceil(left / 1000);
-  text.textContent = a.paused ? `⏸ ${sec}s` : `${sec}s`;
+  text.textContent = sec;
   text.classList.toggle('danger', sec <= 5);
   fill.style.width = `${Math.min(100, (left / (room.settings.bidTime * 1000)) * 100)}%`;
   $('#btn-bid').disabled = a.paused || left <= 0 || bidBlocked;
@@ -1232,6 +1304,7 @@ function tick() {
 }
 
 /* ───────────── 시작 ───────────── */
+hydrateIcons();
 const params = new URLSearchParams(location.search);
 code = (params.get('room') || '').toUpperCase() || null;
 renderHome();
